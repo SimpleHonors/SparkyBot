@@ -28,15 +28,15 @@ def model_fixture():
 class TeamTraitViewerTests(unittest.TestCase):
     def test_selected_team_isolates_traits_and_role_candidates(self):
         model = model_fixture()
-        for index, own, other, role in [(0, 'Red Healing', 'Blue Damage', 'Support / Healing'),
-                                         (1, 'Blue Damage', 'Red Healing', 'DPS')]:
+        # Roles come from each enemy's own skill record, not from trait procs,
+        # so trait-only fixtures show "Role not inferred" for every team.
+        for index, own, other in [(0, 'Red Healing', 'Blue Damage'),
+                                  (1, 'Blue Damage', 'Red Healing')]:
             page = render_js(model, f'allFightsCompositionView(model.enemy_intel.scopes[{index}])')
             self.assertIn(own, page)
             self.assertNotIn(other, page)
             self.assertNotIn('Global Only', page)
-            self.assertIn(role, page)
-            if index == 1:
-                self.assertNotIn('Support / Healing', page)
+            self.assertIn('Role not inferred', page)
 
     def test_trait_rates_show_eligible_appearances_without_disclaimers(self):
         page = render_js(model_fixture(), 'allFightsCompositionView(model.enemy_intel.scopes[0])')

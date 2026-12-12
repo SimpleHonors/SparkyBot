@@ -50,14 +50,20 @@ def collect_run_logs(logs, started_at: datetime,
     from core.raid_session import log_info_for_path
 
     selected = fights_in_window(logs, started_at, ended_at)
-    by_path = {str(log.path.resolve()): log for log in logs}
-    included = {str(log.path.resolve()) for log in selected}
+    # Keys are built from the path text only. Path.resolve() opens each file,
+    # and on a network share that cost about 45 ms per log: 1,815 logs froze
+    # the window for over a minute on every fight-count refresh.
+    by_path = {_path_key(log.path): log for log in logs}
+    by_name = {}
+    for log in logs:
+        by_name.setdefault(log.path.name.casefold(), []).append(log)
+    included = {_path_key(log.path) for log in selected}
     for raw_path in recorded_paths:
         path = Path(raw_path)
-        key = str(path.resolve())
+        info = by_path.get(_path_key(path)) or _same_file(path, by_name)
+        key = _path_key(info.path) if info is not None else _path_key(path)
         if key in included:
             continue
-        info = by_path.get(key)
         if info is None:
             try:
                 info = log_info_for_path(path)
@@ -68,6 +74,30 @@ def collect_run_logs(logs, started_at: datetime,
         included.add(key)
     selected.sort(key=lambda log: (log.timestamp, str(log.path)))
     return selected
+
+
+def _path_key(path) -> str:
+    """Case- and separator-normalized absolute path text; no filesystem access."""
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _same_file(path: Path, by_name: dict):
+    """A recorded path spelled differently (mapped drive vs UNC): resolve only
+    the few discovered logs that share its file name."""
+    candidates = by_name.get(path.name.casefold())
+    if not candidates:
+        return None
+    try:
+        target = path.resolve()
+    except OSError:
+        return None
+    for log in candidates:
+        try:
+            if log.path.resolve() == target:
+                return log
+        except OSError:
+            continue
+    return None
 
 
 def format_elapsed(delta: timedelta) -> str:
@@ -183,8 +213,8 @@ class RunSession:
         if not self.is_open:
             return False
         path = Path(path)
-        key = str(path.resolve())
-        if any(str(existing.resolve()) == key
+        key = _path_key(path)
+        if any(_path_key(existing) == key
                for existing in self._recorded_logs):
             return False
         self._recorded_logs.append(path)

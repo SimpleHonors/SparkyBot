@@ -238,7 +238,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   function drillAttrs(kind, title, body, evidence, ref) {
     return " tabindex=\"0\" data-drill data-drill-kind=\"" + esc(kind) +
       "\" data-drill-title=\"" + esc(title) + "\" data-drill-body=\"" +
-      esc(body) + "\" data-drill-evidence=\"" + "" + "\"" +
+      esc(body) + "\" data-drill-evidence=\"" + esc(evidence || "") + "\"" +
       (ref == null ? "" : " data-drill-ref=\"" + esc(ref) + "\"");
   }
   function professionBase(profession) {
@@ -316,10 +316,16 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     return '<span class="bar-label player-bar-label">'+tablePlayer(row)+'</span>';
   }
   function roleClass(role) {
+    if (role && typeof role === "object") {
+      if (role.primary_role === "DPS") return "dps";
+      if (role.primary_role === "support") return /heal/i.test(role.role_subtype || "") ? "heal" : "support";
+      return "unknown";
+    }
     var value = String(role || "unknown").toLowerCase();
-    if (/heal|sustain/.test(value)) return "heal";
-    if (/support|boon|strip|cleanse|control|\bcc\b/.test(value)) return "support";
+    if (/unknown|unidentified|unoccupied/.test(value)) return "unknown";
     if (/dps|damage|power|condition|condi/.test(value)) return "dps";
+    if (/heal|sustain/.test(value)) return "heal";
+    if (/support/.test(value)) return "support";
     if (/hybrid|combination/.test(value)) return "hybrid";
     return "unknown";
   }
@@ -333,6 +339,13 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     return "<span class=\"role-glyph role-glyph-"+kind+"\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\">"+drawing+"</svg></span>";
   }
   function roleDisplay(role, inference) {
+    if (role && typeof role === "object") {
+      if (role.primary_role !== "DPS" && role.primary_role !== "support") return "Role not inferred";
+      var subtype=role.role_subtype || (role.primary_role === "DPS" ? "DPS" : "Support");
+      if (role.estimate_status === "RETAINED_NOT_VALIDATED") return "Reviewed · " + subtype;
+      if (role.role_confidence === "representative") return "Estimated " + subtype;
+      return (role.role_confidence === "likely" ? "Likely " : "Tentative ") + subtype;
+    }
     var value=String(role || "").toLowerCase();
     if (/unknown|unidentified|unoccupied|open slot/.test(value)) return "Role not inferred";
     var qualifier=readableLabel(inference && (inference.qualifier || inference.level) || "Estimated");
@@ -2040,7 +2053,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   }
   function scopeRoadmap(scope) {
     var label=readableLabel(scope && (scope.label || scope.color) || "Opponent");
-    var groupCount=Math.max(1,Math.ceil(Number(scope && scope.aggregate && scope.aggregate.enemy_size_avg || 0)/5));
+
     function jump(target,title,detail) {
       return "<button type=\"button\" data-scope-target=\"" + target + "\"><b>" + title +
         "</b><small>" + detail + "</small></button>";
@@ -2049,11 +2062,11 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       "<h3>Explore " + esc(label) + "</h3></div></div>" +
       "<div class=\"scope-roadmap-actions\">" +
       jump("profession-comparison","Profession Comparison","Enemy frequency first · our squad beside it") +
-      jump("estimated-subgroups","Estimated Subgroups",fmt(groupCount)+" five-player rows · roles and evidence") +
+      jump("estimated-subgroups","Estimated Composition","Typical group of five · roles and evidence") +
       jump("fight-output","Fight Output","Damage, downs, and kills on matched fights") +
       jump("pressure-coverage","Pressure Coverage","What is session-wide versus color-specific") +
-      "</div><div class=\"scope-mini-wrap\"><b>Estimated subgroup preview</b>" +
-      "<span>Class icons only · select a row for the full breakdown</span><div class=\"scope-mini-parties\"></div></div></section>";
+      "</div><div class=\"scope-mini-wrap\"><b>Estimated composition preview</b>" +
+      "<span>Class icons only · select a group for roles and evidence</span><div class=\"scope-mini-parties\"></div></div></section>";
   }
   function comparisonView() {
     var intel = model.enemy_intel || {};
@@ -2066,7 +2079,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         professions:(scope.aggregate || {}).professions};
     });
     return enemyPerformanceView() + "<div class=\"comparison-banner\"><b>All fights composition.</b> " +
-      "The representative group below averages every observed enemy snapshot; use the color cards for Green and Red differences.</div>" +
+      "Observed profession frequency and per-appearance role estimates; choose a fight to see each enemy.</div>" +
       allFightsCompositionView() +
       (comparisons.length ? "<div class=\"comparison-grid\">" + comparisons.map(function (item) {
         return "<article class=\"intel-card color-card\" data-color=\"" +
@@ -2107,36 +2120,6 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     return fmt(item.actor_appearances)+" / "+fmt(item.eligible_actor_appearances)+
       " appearances · "+fmt(item.observed_percent)+"% seen";
   }
-  function professionRoleCandidate(profession,validation) {
-    var profile=(validation && validation.professions || {})[profession] || {},signals=[];
-    function add(role,level,evidence,source) {
-      if (!role) return;
-      var existing=signals.find(function(item){return item.role===role;});
-      if (existing) {existing.evidence=existing.evidence.concat(evidence || []);return;}
-      signals.push({role:role,level:level || "Likely",evidence:evidence || [],source_scope:source || "night_wide_profession_evidence"});
-    }
-    (profile.roles || []).forEach(function(item){
-      var evidence=Array.isArray(item.evidence) ? item.evidence : [item.evidence || "Role-specific output observed"];
-      add(item.role,item.level,evidence,item.source_scope);
-    });
-    (profile.traits || []).forEach(function(item){
-      var tags=(item.roles || []).map(function(role){return String(role).toLowerCase();});
-      var detail="Proven trait "+item.trait+" triggered "+item.observed_skill+" in "+traitAppearanceLabel(item);
-      if (tags.indexOf("healing")>=0 && tags.indexOf("damage")<0 && tags.indexOf("control")<0) add("Support / Healing","Likely",[detail],"night_wide_proven_trait_proc");
-      else if (tags.length===1 && tags[0]==="damage") add("DPS","Likely",[detail],"night_wide_proven_trait_proc");
-      else if (tags.length===1 && tags[0]==="control") add("Crowd Control","Likely",[detail],"night_wide_proven_trait_proc");
-    });
-    (profile.consumables || []).forEach(function(item){
-      var tags=(item.roles || []).map(function(role){return String(role).toLowerCase();});
-      var detail="Observed "+item.classification+" "+item.name+" in "+fmt(item.actor_appearances)+" enemy appearance(s)";
-      if (tags.indexOf("healing")>=0 && tags.indexOf("damage")<0 && tags.indexOf("control")<0) add("Support / Healing","Likely",[detail],"night_wide_observed_consumable");
-      else if (tags.length===1 && tags[0]==="support") add("Boon Support","Likely",[detail],"night_wide_observed_consumable");
-      else if (tags.length===1 && tags[0]==="damage") add("DPS","Likely",[detail],"night_wide_observed_consumable");
-    });
-    var priority={"Support / Healing":0,"Boon Support":1,"DPS / Support":2,"DPS":3,"Power DPS":3,"Condition DPS":3,"Boon Strip":4,"Crowd Control":5};
-    signals.sort(function(a,b){return (priority[a.role] == null ? 99 : priority[a.role])-(priority[b.role] == null ? 99 : priority[b.role]);});
-    return signals[0] || null;
-  }
   function allFightsCompositionView(scope) {
     var allFights=model.enemy_intel && model.enemy_intel.fights || [];
     var indexes=scope && (scope.fight_indexes || []).map(Number);
@@ -2151,67 +2134,84 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     var actorAppearances=Number(validation.enemy_actor_appearances || 0);
     var scopeLabel=scope ? readableLabel(scope.label || scope.color || "Selected opponent") : "Enemy";
     var scopeRef=scope ? "scope:" + String(scope.id || scope.color || "") : "all";
-    var compositionTitle=scope ? "Estimated " + scopeLabel + " Group Composition" :
-      "Estimated Enemy Group Composition";
-    var professions={}, roleVotes={}, totalEnemies=0;
+    var compositionTitle=scope ? "Estimated " + scopeLabel + " Group Composition" : "Estimated Enemy Group Composition";
+    var professions={}, roleCounts={DPS:0,support:0,Unknown:0}, totalEnemies=0, familyByProfession={};
     fights.forEach(function(fight){
       totalEnemies += Number(fight.enemy_count || 0);
       (fight.professions || []).forEach(function(row){
         var profession=row.profession || "Unknown";
         professions[profession]=(professions[profession] || 0)+Number(row.count || 0);
       });
+      var counts=fight.role_counts || {Unknown:Number(fight.enemy_count || 0)};
+      Object.keys(roleCounts).forEach(function(family){roleCounts[family]+=Number(counts[family] || 0);});
       (fight.estimated_subgroups || []).forEach(function(group){
         (group.members || []).forEach(function(member){
-          var profession=member.profession || "Unknown", role=member.role || member.inferred_role || "Unknown";
-          roleVotes[profession]=roleVotes[profession] || {};
-          roleVotes[profession][role]=(roleVotes[profession][role] || 0)+1;
+          if (!member.appearance_id) return;
+          var profession=member.profession || "Unknown", family=member.primary_role || "Unknown";
+          familyByProfession[profession]=familyByProfession[profession] || {DPS:0,support:0,Unknown:0};
+          familyByProfession[profession][family in familyByProfession[profession] ? family : "Unknown"]++;
         });
       });
     });
-    var snapshots=fights.length, target=Math.max(1,Math.round(totalEnemies/snapshots));
+    var snapshots=fights.length;
     var rows=Object.keys(professions).map(function(profession){
-      var candidate=professionRoleCandidate(profession,validation),votes=roleVotes[profession] || {};
-      var role=candidate ? candidate.role : Object.keys(votes).sort(function(a,b){return votes[b]-votes[a];})[0] || "Unknown";
-      var average=professions[profession]/snapshots;
-      return {profession:profession,count:professions[profession],avg_per_fight:average,role:role,
-        role_inference:candidate ? {qualifier:candidate.level,roles:[candidate],evidence:candidate.evidence,
-          source_scope:candidate.source_scope,limitation:scope ? "Team-scoped profession-level candidate, not an individual build." : "All-opponents profession-level candidate, not an individual build."} : {},
-        slots:Math.floor(average),fraction:average-Math.floor(average)};
+      return {profession:profession,count:professions[profession],avg_per_fight:professions[profession]/snapshots};
     }).sort(function(a,b){return b.count-a.count;});
-    var assigned=rows.reduce(function(sum,row){return sum+row.slots;},0), fractionOrder=rows.slice().sort(function(a,b){return b.fraction-a.fraction;});
-    for (var add=0;assigned<target && fractionOrder.length;add++,assigned++) fractionOrder[add % fractionOrder.length].slots++;
-    var members=[];
-    rows.forEach(function(row){for(var i=0;i<row.slots;i++) members.push({profession:row.profession,role:row.role,role_inference:row.role_inference,evidence:"inferred"});});
-    members.sort(function(a,b){var order={heal:0,support:1,hybrid:2,dps:3,unknown:4};return order[roleClass(a.role)]-order[roleClass(b.role)];});
-    var partyCount=Math.ceil(target/5), parties=[];
-    for(var p=0;p<partyCount;p++) parties.push({party:p+1,members:[],confidence:{level:"low",score:.45,basis:"nightly profession average; placement and roles inferred"}});
-    members.forEach(function(member){
-      var kind=roleClass(member.role), candidates=parties.filter(function(party){return party.members.length<5;});
-      candidates.sort(function(a,b){
-        var aKind=a.members.filter(function(item){return roleClass(item.role)===kind;}).length;
-        var bKind=b.members.filter(function(item){return roleClass(item.role)===kind;}).length;
-        return aKind-bKind || a.members.length-b.members.length || a.party-b.party;
-      });
-      if(candidates[0]) candidates[0].members.push(member);
-    });
     var maxAverage=Math.max.apply(null,rows.map(function(row){return row.avg_per_fight;}).concat([1]));
     var professionBars="<div class=\"bar-card tone-support\"><div class=\"chart-title\"><b>Profession Frequency</b><span>Average per observed fight</span></div>" +
       rows.slice(0,10).map(function(row){return "<button type=\"button\" class=\"metric-row profession-row\"" +
         drillAttrs("composition-profession",row.profession + " · " + scopeLabel,fmt(row.avg_per_fight)+" average per fight · "+fmt(row.count)+" observed across "+snapshots+" snapshots",
-          "Observed profession counts; role and representative placement are estimated",scopeRef + "|" + row.profession) +
+          "Observed profession counts; individual role estimates are retained per fight",scopeRef + "|" + row.profession) +
         "><span class=\"bar-label\">"+professionInline(row.profession)+"</span><i><em style=\"width:"+
         Math.max(2,row.avg_per_fight/maxAverage*100).toFixed(1)+"%\"></em></i><b>"+fmt(row.avg_per_fight)+"</b></button>";}).join("")+"</div>";
-    var roleCounts={}; members.forEach(function(member){var label=roleDisplay(member.role).replace(/^Likely /,"");roleCounts[label]=(roleCounts[label]||0)+1;});
-    var roleRows=Object.keys(roleCounts).sort(function(a,b){return roleCounts[b]-roleCounts[a];}).map(function(label){return {name:label,count:roleCounts[label]};});
+    var roleRows=Object.keys(roleCounts).map(function(family){
+      return {name:family === "Unknown" ? "Role not inferred" : "Estimated " + family,count:roleCounts[family]};
+    });
+    // Typical group: average profession counts; each profession's slots are split
+    // by that profession's own per-enemy estimates (largest remainder).
+    function largestRemainder(shares,total){
+      var keys=Object.keys(shares),sum=keys.reduce(function(a,k){return a+shares[k];},0),out={},used=0;
+      if (!sum || total<=0) return out;
+      keys.forEach(function(k){out[k]=Math.floor(shares[k]/sum*total);used+=out[k];});
+      keys.slice().sort(function(a,b){return (shares[b]/sum*total-out[b])-(shares[a]/sum*total-out[a]) || (a<b?-1:1);})
+        .forEach(function(k){if (used<total){out[k]++;used++;}});
+      return out;
+    }
+    var target=Math.max(1,Math.round(totalEnemies/snapshots));
+    var slotsByProfession=largestRemainder(rows.reduce(function(acc,row){acc[row.profession]=row.count;return acc;},{}),target);
+    var typical=[];
+    rows.forEach(function(row){
+      var families=familyByProfession[row.profession] || {Unknown:row.count};
+      var seen=(families.DPS||0)+(families.support||0)+(families.Unknown||0);
+      var split=largestRemainder(families,slotsByProfession[row.profession] || 0);
+      ["support","DPS","Unknown"].forEach(function(family){
+        for (var i=0;i<(split[family]||0);i++) typical.push({profession:row.profession,primary_role:family,
+          role_confidence:family === "Unknown" ? "unresolved" : "representative",evidence:"representative",
+          role_inference:{evidence:[row.profession+" in these fights: "+fmt(families.support||0)+" estimated support, "+fmt(families.DPS||0)+
+            " estimated DPS and "+fmt(families.Unknown||0)+" not inferred, out of "+fmt(seen)+" appearances. This slot shows a typical share, not a specific enemy."]}});
+      });
+    });
+    var groupCount=Math.ceil(typical.length/5), typicalGroups=[];
+    for (var g=0;g<groupCount;g++) typicalGroups.push({party:g+1,members:[]});
+    var order={support:0,DPS:1,Unknown:2};
+    typical.sort(function(a,b){return order[a.primary_role]-order[b.primary_role];}).forEach(function(member){
+      var open=typicalGroups.filter(function(group){return group.members.length<5;});
+      open.sort(function(a,b){
+        var same=function(group){return group.members.filter(function(m){return m.primary_role===member.primary_role;}).length;};
+        return (member.primary_role === "Unknown" ? 0 : same(a)-same(b)) || a.members.length-b.members.length || a.party-b.party;
+      });
+      if (open[0]) open[0].members.push(member);
+    });
     return "<section class=\"all-fights-comp\" data-scope-section=\"estimated-subgroups\"><div class=\"section-head\"><div><span class=\"eyebrow\">" +
       (scope ? esc(scopeLabel) + " opponents · " + fmt(snapshots) + " matched fights" : "All modeled fights") +
       "</span><h2>" + esc(compositionTitle) + "</h2></div>" +
-      "<p>Avg. per fight · Estimated roles</p></div>"+
+      "<p>Observed appearances · Estimated roles</p></div>"+
       '<div class="enemy-trait-findings">'+
       (scope ? enemyBuildEvidenceView(validation,rows.map(function(row){return row.profession;}),scopeLabel) : "<div class=\"intel-kpis\"><div><strong>"+fmt(snapshots)+"</strong><span>enemy snapshots</span></div><div><strong>"+
       fmt(totalEnemies/snapshots)+"</strong><span>average group size</span></div><div><strong>"+fmt(totalEnemies)+"</strong><span>observed enemy slots</span></div></div>"+
       enemyBuildEvidenceView(validation)) + "</div>"+
-      "<div class=\"intel-visuals\">"+professionBars+(members.some(function(m){return roleClass(m.role)!=="unknown";}) ? "<article class=\"intel-card\"><h3>Representative Role Mix</h3>"+chips(roleRows,"name","count",12)+"</article>" : "<p class=\"empty\">Roles unavailable.</p>")+"</div>"+partyGrid({estimated_subgroups:parties})+
+      "<div class=\"intel-visuals\">"+professionBars+"<article class=\"intel-card\"><h3>Role estimates across appearances</h3>"+chips(roleRows,"name","count",3)+"<p>Each observed enemy counts once per fight. Choose an opponent and a fight to see each enemy.</p></article></div>"+
+      (typicalGroups.length ? partyGrid({estimated_subgroups:typicalGroups},"typical") : "")+
       "</section>";
   }
   function enemyTraitFinding(item) {
@@ -2278,17 +2278,14 @@ _SHELL_TEMPLATE = r"""<!doctype html>
           (consumables.length ? enemyConsumablesView(row.profile) : "")+"</article>";
       }).join("")+"</div>"+(!hasConsumables ? "" : "")+"</section>";
   }
-  function partyGrid(fight) {
+  function partyGrid(fight, mode) {
     var groups = fight && fight.estimated_subgroups || [];
-    if (!groups.length) return "<p class=\"empty\">No estimated Subgroup reconstruction was available.</p>";
+    if (!groups.length) return "<p class=\"empty\">No enemy grouping was available.</p>";
     var hasUnknown=groups.some(function(group){return Number(group.unknown_slots || 0)>0 || (group.members || []).some(function(member){return /unknown/i.test(String(member.profession || ""));});});
     var hasOpen=groups.some(function(group){return Number(group.open_slots || 0)>0 || (group.members || []).length<5;});
-    var confidenceLabels=groups.map(function(group){return confidenceLabel(group.confidence);});
-    var confidenceVaries=confidenceLabels.some(function(label){return label!==confidenceLabels[0];});
     var observed=Number(fight && fight.observed_profession_count), enemyCount=Number(fight && fight.enemy_count);
     var coverage=(enemyCount>0 && Number.isFinite(observed)) ? Math.round(observed/enemyCount*100) : null;
-    return '<details class="estimated-layout" open><summary>Estimated subgroup layout</summary>'+"<div class=\"evidence-key\"><span><i class=\"observed\"></i>Observed profession</span>" +
-      "<span><i class=\"inferred\"></i>Inferred placement</span>" +
+    return '<details class="estimated-layout" open><summary>'+(mode === "typical" ? "Typical enemy group, in groups of five" : "Enemies shown in groups of five")+'</summary><p class="enemy-evidence-note">'+(mode === "typical" ? "Built from average profession counts across these fights, with each profession's slots split by its per-enemy role estimates. " : "")+'Display grouping only. Enemy party membership is not recorded in our logs.</p>'+"<div class=\"evidence-key\">" + (mode === "typical" ? "<span><i class=\"inferred\"></i>Typical slot</span>" : "<span><i class=\"observed\"></i>Observed profession</span>") +
       (hasUnknown ? "<span><i class=\"unknown\"></i>Unknown profession</span>" : "") +
       (hasOpen ? "<span><i class=\"unknown\"></i>Open slot</span>" : "") +
       (coverage != null ? "<span><b>Profession coverage " + coverage + "%</b></span>" : "") +
@@ -2297,7 +2294,8 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         var slots = (party.members || []).slice(0, 5).map(function(member){
           return {member:member, state:member.evidence || (member.observed ? "observed" : "inferred")};
         });
-        var unknown = Number(party.unknown_slots || party.open_slots || 0);
+        var listedUnknown = slots.filter(function(slot){return slot.state === "not_observed";}).length;
+        var unknown = Math.max(0, Number(party.unknown_slots || 0) - listedUnknown);
         while (slots.length < 5 && unknown-- > 0) slots.push({member:{profession:"Unknown",role:"Unknown"},state:"unknown"});
         while (slots.length < 5) slots.push({member:{profession:"Open slot",role:"Unoccupied"},state:"open"});
         var partyNumber = party.party || party.index || i + 1;
@@ -2305,32 +2303,47 @@ _SHELL_TEMPLATE = r"""<!doctype html>
           var member=slot.member || {}, profession=member.profession || "Unknown";
           var role=member.role || member.inferred_role || member.primary_role ||
             (member.role_profile && member.role_profile.label) || "Role unknown";
-          var inference=member.role_inference || {}, roleKind=roleClass(role),
-            roleText=roleDisplay(role,inference), evidence=slot.state;
+          var inference=member.role_inference || {}, roleKind=roleClass(member),
+            roleText=roleDisplay(member,inference), evidence=slot.state;
           var roleEvidence=(inference.roles || []).map(function(item){
             return item.level + " " + item.role + ": " + (item.evidence || []).join("; ");
           }).concat(inference.build_evidence || []).join(" · ") || (inference.evidence || []).join("; ") ||
             "No role-specific skill or output was retained for this enemy.";
+          if (member.primary_role && member.appearance_id) {
+            var contributions=member.observed_contributions || {}, observed=[];
+            [["damage","Damage to our squad"],["boon_strips","Boon strips"],["cc","CC applications"]].forEach(function(pair){
+              var value=contributions[pair[0]];
+              observed.push(pair[1]+": "+(value == null ? "not recorded" : fmt(value)));
+            });
+            var confidenceText={likely:"Likely",tentative:"Tentative",reviewed:"Reviewed by a person",unresolved:"Not estimated"}[member.role_confidence] || "Not estimated";
+            var hypotheses=(member.reference_clues || []).filter(function(clue){return clue.kind === "build_hypothesis" && clue.admitted;}).map(function(clue){return clue.primary_role;});
+            roleEvidence=(member.decision_basis || []).join(" · ") +
+              " · Confidence: " + confidenceText +
+              (hypotheses.length ? " · Similar saved builds (not used for the role): " + hypotheses.join(", ") : "") +
+              " · Different skills seen: " + fmt(member.observed_distinct_skills || 0) +
+              " · Observed: " + observed.join("; ") +
+              " · Enemy healing, boons given and cleanses are never recorded in our logs.";
+          }
           var detail="Slot " + (slotIndex + 1) + " · " + roleText +
             " · " + (evidence === "observed" ? "observed profession" :
-              evidence === "open" ? "unoccupied capacity" : "inferred from observed frequency and output");
-          var drillable=evidence !== "open" && evidence !== "unknown" &&
-            roleEvidence.indexOf("No role-specific skill or output") !== 0;
+              evidence === "open" ? "unoccupied capacity" : evidence === "representative" ? "typical slot from these fights" : "inferred from observed frequency and output");
+          var clueBody=roleEvidence.replace(/\b[a-f0-9]{64}(?::\d+)?\b/g,"recorded source");
+          var drillable=evidence !== "open" && evidence !== "unknown" && evidence !== "not_observed" &&
+            (roleEvidence.indexOf("No role-specific skill or output") !== 0 || (member.reference_clues || []).some(function(clue){return clue.kind === "build_hypothesis" && clue.admitted;}));
           var tag=drillable ? "button" : "div";
           return "<" + tag + (drillable ? " type=\"button\"" : "") + " class=\"party-slot " + esc(evidence) + "\"" +
-            (drillable ? drillAttrs("party-slot", "Subgroup " + partyNumber + " · " + profession, detail,
-              roleEvidence) : "") +
-            " aria-label=\"Subgroup " + esc(partyNumber) + " slot " + (slotIndex + 1) +
+            (drillable ? drillAttrs("party-slot", "Group " + partyNumber + " · " + profession,
+              detail + " · " + clueBody, "Estimated from this enemy's own record in this fight") : "") +
+            " aria-label=\"Group " + esc(partyNumber) + " slot " + (slotIndex + 1) +
             ": " + esc(profession) + ", " + esc(roleText) + "\">" +
             professionGlyph(profession) + "<span class=\"slot-copy\"><b>" + esc(profession) +
             "</b><small>" + esc(evidence === "observed" ? "Observed class" :
               evidence === "open" ? "Open" : "Estimated slot") + "</small></span>" +
-            (roleKind === "unknown" ? "" : "<span class=\"role-badge role-" + roleKind + "\">" + roleGlyph(role)+esc(roleText) + "</span>")+"</" + tag + ">";
+            (roleKind === "unknown" ? "" : "<span class=\"role-badge role-" + roleKind + "\">" + roleGlyph(member)+esc(roleText) + "</span>")+"</" + tag + ">";
         }).join("");
-        return "<article class=\"party\"><header><b>Subgroup " +
-          fmt(partyNumber) + "</b>" + (confidenceVaries ? "<span>" +
-          esc(confidenceLabel(party.confidence)) + " confidence</span>" : "") + "</header>" +
-          "<div class=\"party-slots\" aria-label=\"Subgroup " + esc(partyNumber) +
+        return "<article class=\"party\"><header><b>Group " +
+          fmt(partyNumber) + "</b></header>" +
+          "<div class=\"party-slots\" aria-label=\"Group " + esc(partyNumber) +
           " five-player slots\">" + members + "</div></article>";
       }).join("") + "</div></details>";
   }
@@ -2678,7 +2691,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       ".party{border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}.party header{display:flex;",
       "justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line)}.party header span{color:var(--muted);font-size:11px}",
       ".party-slots{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:9px}.party-slot{position:relative;min-width:0;padding:8px 5px 7px;border:1px solid var(--line-soft);",
-      "border-bottom:3px solid var(--accent-2);border-radius:7px;background:var(--panel-2);color:var(--text);font:inherit;text-align:center;cursor:pointer}.party-slot.observed{border-bottom-color:var(--good)}",
+      "border-bottom:3px solid var(--accent-2);border-radius:7px;background:var(--panel-2);color:var(--text);font:inherit;text-align:center;cursor:pointer}.party-slot.observed{border-bottom-color:var(--good)}.party-slot.representative{border-bottom-color:var(--accent-2)}",
       ".party-slot.unknown,.party-slot.open{border-bottom-color:var(--faint);opacity:.72}.profession-glyph{display:grid;place-items:center;width:38px;height:38px;margin:0 auto 5px;color:var(--faint)}",
       ".profession-glyph svg,.profession-icon{width:100%;height:100%;object-fit:contain}.profession-glyph path{fill:currentColor}.profession-glyph text{fill:var(--bg);font-size:7px;font-weight:900;text-anchor:middle}",
       ".profession-glyph[data-prof-base=guardian]{color:var(--guardian)}.profession-glyph[data-prof-base=warrior]{color:var(--warrior)}.profession-glyph[data-prof-base=revenant]{color:var(--revenant)}",
@@ -3304,7 +3317,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
           if (glyph) mini.appendChild(glyph.cloneNode(true));
           if (name) names.push(name.textContent);
         });
-        mini.title="Subgroup " + String(index+1) + ": " + names.join(", ") + " · open full roles and evidence";
+        mini.title="Group " + String(index+1) + ": " + names.join(", ") + " · open full roles and evidence";
         mini.setAttribute("aria-label",mini.title);
         mini.addEventListener("click",function(){party.scrollIntoView({behavior:"smooth",block:"start"});});
         host.appendChild(mini);

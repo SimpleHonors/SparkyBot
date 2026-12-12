@@ -50,7 +50,7 @@ json_output_filename = None
 db_output_filename = Top_Stats.db
 db_path = {db_path}
 write_all_data_to_json = false
-db_update = true
+db_update = false
 fight_data_charts = true
 compress_standalone_html = true
 write_excel = false
@@ -370,6 +370,44 @@ class CombinerManager:
     # run
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _run_with_read_progress(cmd, kwargs, input_dir, read_progress):
+        """subprocess.run equivalent that reports input bytes read (0..1).
+
+        Output goes to temporary files rather than pipes, so a chatty child
+        can never block on a full pipe while we poll.
+        """
+        import tempfile
+        import time as _time
+        from core.process_io import tree_read_bytes
+        total = sum(p.stat().st_size for p in Path(input_dir).glob("*.json")) or 1
+        timeout = kwargs.get("timeout")
+        extra = {k: v for k, v in kwargs.items()
+                 if k not in ("capture_output", "text", "timeout")}
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            proc = subprocess.Popen(cmd, stdout=out, stderr=err, **extra)
+            started = _time.monotonic()
+            while True:
+                try:
+                    proc.wait(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if timeout is not None and _time.monotonic() - started > timeout:
+                    proc.kill()
+                    proc.wait()
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                read = tree_read_bytes(proc.pid)
+                if read is not None:
+                    try:
+                        read_progress(min(1.0, read / total))
+                    except Exception:
+                        logger.debug("read_progress callback failed", exc_info=True)
+            out.seek(0); err.seek(0)
+            stdout = out.read().decode("utf-8", errors="replace")
+            stderr = err.read().decode("utf-8", errors="replace")
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
     def run(
         self,
         input_dir: Path,
@@ -381,6 +419,7 @@ class CombinerManager:
         guild_name: str = "",
         guild_id: str = "",
         api_key: str = "",
+        read_progress: Optional[Callable[[float], None]] = None,
     ) -> Path:
         """Run the combiner as a subprocess.
 
@@ -437,7 +476,10 @@ class CombinerManager:
                 cmd.extend(["-s", str(template_path)])
             logger.info("Running combiner: %s", cmd)
             try:
-                result = subprocess.run(cmd, **kwargs)
+                if read_progress is None:
+                    result = subprocess.run(cmd, **kwargs)
+                else:
+                    result = self._run_with_read_progress(cmd, kwargs, input_dir, read_progress)
             except subprocess.TimeoutExpired as exc:
                 raise CombinerRunError(
                     f"Combiner timed out after {timeout} seconds"

@@ -145,19 +145,41 @@ def record_final_comment(data, text, config, *, session_id=None):
         logger.warning('Final commentary could not be saved', exc_info=True)
 
 
-def report_tiddler(json_paths, *, enabled=False, store=None):
-    """Freeze selected, successfully parsed inputs; never query by broad date range."""
+def wall_fight_key(data):
+    """(fight_id, timeEnd) from one decoded EI document, for report_tiddler.
+
+    A non-scalar timeEnd is copied so the decoded EI tree can be released.
+    """
+    time_end = data.get('timeEnd')
+    if not isinstance(time_end, (str, int, float, type(None))):
+        import copy
+        time_end = copy.deepcopy(time_end)
+    return fight_id(data), time_end
+
+
+def report_tiddler(json_paths, *, enabled=False, store=None, fight_keys=None):
+    """Freeze selected, successfully parsed inputs; never query by broad date range.
+
+    fight_keys, when given, holds one wall_fight_key result per json_paths entry
+    (taken while the document was already decoded), so the EI files are not
+    read and decoded a second time.
+    """
     payload = {'enabled': bool(enabled), 'coverage_basis': 'ei.timeEnd', 'fights': [], 'entries': []}
     if enabled:
         try:
-            for path in json_paths:
-                data = json.loads(Path(path).read_text(encoding='utf-8'))
-                key = fight_id(data)
+            if fight_keys is not None and len(fight_keys) != len(json_paths):
+                fight_keys = None
+            for index, path in enumerate(json_paths):
+                if fight_keys is not None:
+                    key, time_end = fight_keys[index]
+                else:
+                    data = json.loads(Path(path).read_text(encoding='utf-8'))
+                    key, time_end = wall_fight_key(data)
                 if key:
                     # Overview uses the literal date/clock in EI timeEnd, not
                     # timeEndStd and not the start clock used by fight_id.
-                    payload['fights'].append({'id': key, 'time': _time_key(data.get('timeEnd')),
-                                              'end_timestamp': data.get('timeEnd')})
+                    payload['fights'].append({'id': key, 'time': _time_key(time_end),
+                                              'end_timestamp': time_end})
             payload['entries'] = (store or CommentaryStore()).entries(
                 row['id'] for row in payload['fights'])
         except (OSError, ValueError, TypeError, sqlite3.Error):

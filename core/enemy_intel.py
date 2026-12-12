@@ -27,28 +27,6 @@ _COMPOSITION_CAPTION_RE = re.compile(
 _PIPE_SENTINEL = "\x00"
 
 
-# These are intentionally broad placement families, not build claims.  They
-# help distribute professions across estimated parties, but never become a
-# displayed role without role-specific output evidence.
-_ROLE_FAMILIES = {
-    "primary_support": {
-        "Chronomancer", "Firebrand", "Luminary", "Scrapper", "Troubadour",
-    },
-    "healer": {
-        "Druid", "Tempest",
-    },
-    "utility_support": {
-        "Catalyst", "Herald", "Paragon", "Scourge", "Spellbreaker",
-    },
-    "dps": {
-        "Berserker", "Bladesworn", "Conduit", "Daredevil", "Deadeye",
-        "Dragonhunter", "Elementalist", "Engineer", "Evoker", "Harbinger",
-        "Holosmith", "Mesmer", "Mirage", "Necromancer", "Ranger", "Reaper",
-        "Renegade", "Revenant", "Soulbeast", "Thief", "Untamed", "Vindicator",
-        "Virtuoso", "Warrior", "Weaver", "Willbender",
-    },
-}
-_ROLE_ORDER = ("primary_support", "healer", "utility_support", "hybrid", "dps")
 
 # Skill ownership connects session-wide observed pressure to a profession
 # archetype.
@@ -131,12 +109,6 @@ def _find_tiddler(tiddlers, suffix):
     )
 
 
-def _role_for(profession):
-    for role, professions in _ROLE_FAMILIES.items():
-        if profession in professions:
-            return role
-    return "hybrid"
-
 
 def _confidence(observed_count, enemy_count):
     denominator = max(enemy_count, observed_count, 1)
@@ -147,312 +119,175 @@ def _confidence(observed_count, enemy_count):
     return {
         "level": level,
         "score": score,
-        "basis": "profession counts observed; party placement and roles inferred",
+        "basis": "share of the enemy count whose profession was observed; groups of five are for display only, because party membership is not recorded",
     }
 
 
-def _dps_term(damage_profile, has_damage):
-    if not has_damage:
-        return "DPS"
-    classification = (damage_profile or {}).get("classification")
-    if classification == "Power Damage":
-        return "Power DPS"
-    if classification == "Condition Damage":
-        return "Condition DPS"
-    return "DPS"
+def estimate_enemy_subgroups(professions, enemy_count, role_context=None, appearances=None):
+    """Place observed actors once; never turn profession candidates into roles.
 
-
-_ROLE_LEVELS = {"Estimated": 1, "Likely": 2, "Confirmed": 3}
-_ROLE_PRIORITY = {
-    "Healer": 0, "Support / Healing": 1, "Boon Support": 2,
-    "Power DPS": 3, "Condition DPS": 3, "DPS": 3,
-    "Boon Strip": 4, "Crowd Control": 5, "DPS / Support": 6,
-}
-
-
-def _merge_role(roles, role, level, evidence, source_scope):
-    current = roles.get(role)
-    item = {
-        "role": role,
-        "level": level,
-        "evidence": [evidence],
-        "source_scope": source_scope,
-    }
-    if current is None:
-        roles[role] = item
-    elif _ROLE_LEVELS[level] > _ROLE_LEVELS[current["level"]]:
-        item["evidence"] = current["evidence"] + item["evidence"]
-        roles[role] = item
-    else:
-        current["evidence"].append(evidence)
-
-
-def _archetype_role(role_family):
-    return {
-        "healer": "Support / Healing",
-        "primary_support": "Boon Support",
-        "utility_support": "DPS / Support",
-        "dps": "DPS",
-        "hybrid": "DPS / Support",
-    }[role_family]
-
-
-def _infer_tactical_role(profession, observed_frequency, role_context):
-    role_family = _role_for(profession)
-    evidence = [f"{observed_frequency} {profession} observed in this fight/color"]
-    roles = {}
-    context = role_context or {}
-    actor_profile = (context.get("actor_role_evidence") or {}).get("professions", {}).get(profession, {})
-    build_evidence = []
-    for trait in actor_profile.get("traits", []):
-        detail = (
-            f"Proven trait {trait.get('trait')} ({trait.get('specialization')}): "
-            f"{trait.get('observed_skill')} trait proc observed in "
-            f"{trait.get('actor_appearances', 1)} enemy appearance(s)"
-        )
-        build_evidence.append(detail)
-        evidence.append(detail)
-    for consumable in actor_profile.get("consumables", []):
-        detail = (
-            f"Observed {consumable.get('classification', 'consumable')} "
-            f"{consumable.get('name')} in {consumable.get('actor_appearances', 1)} "
-            "enemy appearance(s)"
-        )
-        build_evidence.append(detail)
-        evidence.append(detail)
-    for signal in actor_profile.get("roles", []):
-        _merge_role(
-            roles,
-            signal["role"],
-            signal.get("level", "Likely"),
-            signal.get("evidence", "role-specific enemy skill pattern observed"),
-            signal.get("source_scope", "detailed_wvw_enemy_targets_across_selected_fights"),
-        )
-        evidence.append(signal.get("evidence", "role-specific enemy skill pattern observed"))
-    damage_rows = context.get("damage_by_profession", {}).get(profession, [])
-    pull_rows = context.get("pulls_by_profession", {}).get(profession, [])
-
-    for row in damage_rows:
-        share = row.get("percent")
-        evidence.append(
-            f"{row['skill']}: {int(row['damage']):,} enemy damage"
-            + (f" ({share:g}% of session enemy damage)" if share is not None else "")
-        )
-        owners = _DAMAGE_SKILL_PROFESSIONS.get(row["skill"], set())
-        level = "Likely" if len(owners) == 1 else "Estimated"
-        _merge_role(
-            roles,
-            _dps_term(context.get("damage_profile") or {}, True),
-            level,
-            f"{row['skill']} observed across the night"
-            + (" and uniquely identifies this profession" if len(owners) == 1
-               else "; several professions can produce it"),
-            "session_all_opponents",
-        )
-    for row in pull_rows:
-        evidence.append(f"{row['skill']}: {row['count']:g} connected incoming pulls")
-        owners = _PULL_SKILL_PROFESSIONS.get(row["skill"], set())
-        _merge_role(
-            roles,
-            "Crowd Control",
-            "Likely" if len(owners) == 1 else "Estimated",
-            f"{row['skill']} connected {row['count']:g} times across the night"
-            + (" and uniquely identifies this profession" if len(owners) == 1
-               else "; several professions can produce it"),
-            "session_all_opponents",
-        )
-
-    strip_count = context.get("incoming_strip_count")
-    has_strips = profession in _STRIP_CAPABLE_PROFESSIONS and strip_count is not None
-    if has_strips:
-        evidence.append(
-            f"enemy team removed {strip_count:,} squad boons; source profession not attributable"
-        )
-        _merge_role(
-            roles,
-            "Boon Strip",
-            "Estimated",
-            f"enemy team removed {strip_count:,} boons, but the source profession is not attributable",
-            "session_all_opponents",
-        )
-
-    profile = context.get("damage_profile") or {}
-    if profile.get("status") in {"observed", "inferred"}:
-        evidence.append(
-            f"session incoming profile {profile.get('direct_percent', 0):g}% direct / "
-            f"{profile.get('condition_percent', 0):g}% condition; not profession-attributed"
-        )
-
-    role_rows = sorted(
-        roles.values(),
-        key=lambda item: (
-            -_ROLE_LEVELS[item["level"]],
-            _ROLE_PRIORITY.get(item["role"], 99),
-            item["role"],
-        ),
-    )
-    if not role_rows:
-        evidence.append(
-            "No role-specific skill or output evidence was retained; profession alone does not prove a role"
-        )
-        return {
-            "label": "Unknown",
-            "tags": [],
-            "family": {
-                "primary_support": "Support",
-                "healer": "Healer",
-                "utility_support": "Support",
-                "dps": "DPS",
-                "hybrid": "Hybrid",
-            }[role_family],
-            "qualifier": "Unresolved",
-            "confidence": "unresolved",
-            "roles": [],
-            "evidence": evidence,
-            "build_evidence": build_evidence,
-            "source_scope": "fight_color_composition_plus_session_all_opponents",
-            "limitation": (
-                "profession frequency is observed; no positive role evidence was available"
-            ),
-        }
-    primary = role_rows[0]
-    evidence.append(
-        f"Profession-level candidate: {primary['role']} ({primary['level']}); "
-        "enemy identity is not retained, so this cannot be assigned to an estimated slot"
-    )
-    return {
-        "label": "Unknown",
-        "candidate_label": primary["role"],
-        "candidate_qualifier": primary["level"],
-        "tags": [item["role"] for item in role_rows],
-        "family": {
-            "primary_support": "Support",
-            "healer": "Healer",
-            "utility_support": "Support",
-            "dps": "DPS",
-            "hybrid": "Hybrid",
-        }[role_family],
-        "qualifier": "Unresolved",
-        "confidence": "unresolved",
-        "roles": role_rows,
-        "evidence": evidence,
-        "build_evidence": build_evidence,
-        "source_scope": "fight_color_composition_plus_session_all_opponents",
-        "limitation": (
-            "profession frequency and profession-level signals are observed; individual "
-            "role, build, healing, strip source, and party position are not attributable"
-        ),
-    }
-
-
-def estimate_enemy_subgroups(professions, enemy_count, role_context=None):
-    """Return a deterministic role-aware five-player party estimate.
-
-    ``professions`` is a list of observed ``{profession, count}`` rows.
-    Party positions and broad roles are always labelled inferred.  Empty space
-    in a partial final party is distinct from an unknown observed enemy.
+    Party membership is unknown. Layout balancing does not infer or promote a
+    role. Legacy count-only inputs retain their professions and Unknown roles.
     """
-    observed_count = sum(max(int(row.get("count", 0)), 0) for row in professions)
-    effective_size = max(int(enemy_count or 0), observed_count)
-    if effective_size <= 0:
-        return [], 0, _confidence(0, 0)
-
-    party_count = math.ceil(effective_size / 5)
-    parties = [[] for _ in range(party_count)]
-    role_counts = [Counter() for _ in range(party_count)]
-    profession_counts = [Counter() for _ in range(party_count)]
-
-    rows = []
-    for row in professions:
-        profession = str(row.get("profession") or "Unidentified").strip() or "Unidentified"
-        count = max(int(row.get("count", 0)), 0)
-        family = _role_for(profession)
-        rows.append((
-            profession,
-            count,
-            family,
-            _infer_tactical_role(profession, count, role_context),
-        ))
-
-    for role in _ROLE_ORDER:
-        role_rows = sorted(
-            (row for row in rows if row[2] == role),
-            key=lambda row: (-row[1], row[0].casefold()),
-        )
-        for profession, count, family, inference in role_rows:
-            for _copy in range(count):
-                candidates = [i for i, party in enumerate(parties) if len(party) < 5]
-                if not candidates:
-                    break
-                chosen = min(
-                    candidates,
-                    key=lambda i: (
-                        profession_counts[i][profession],
-                        role_counts[i][family],
-                        len(parties[i]),
-                        i,
-                    ),
-                )
-                parties[chosen].append({
-                    "profession": profession,
-                    "role": inference["label"],
-                    "role_tags": inference["tags"],
-                    "role_family": inference["family"],
-                    "evidence": "inferred",
-                    "role_evidence": (
-                        "observed_metrics_and_profession_archetype"
-                        if inference["confidence"] == "medium"
-                        else "profession_archetype_with_observed_frequency"
-                    ),
-                    "role_inference": inference,
-                })
-                profession_counts[chosen][profession] += 1
-                role_counts[chosen][family] += 1
-
+    members, seen = [], set()
+    if appearances is not None:
+        for actor in appearances:
+            identity = actor["appearance_id"]
+            if identity in seen:
+                continue
+            seen.add(identity)
+            family = actor.get("primary_role", "Unknown")
+            if family not in {"DPS", "support", "Unknown"}:
+                raise ValueError("invalid primary appearance family")
+            label = actor.get("role_subtype") or family
+            if family == "Unknown":
+                label = "Unknown"
+            inference = {
+                "label": label, "family": family, "tags": [],
+                "qualifier": "Estimated" if family != "Unknown" else "Unresolved",
+                "confidence": actor.get("role_confidence", "unresolved"),
+                "evidence": actor.get("decision_basis", []),
+                "source_scope": "actor_fight_appearance",
+                "limitation": "Role is an uncalibrated estimate; party membership and enemy healing are not measured.",
+            }
+            members.append({**actor, "role": label, "role_family": family,
+                            "role_tags": [], "role_inference": inference,
+                            "evidence": "observed", "role_evidence": "per_appearance_contract"})
+    else:
+        for row in professions:
+            for _ in range(max(int(row.get("count", 0)), 0)):
+                members.append({"profession": row.get("profession"), "role": "Unknown",
+                                "primary_role": "Unknown", "role_family": "Unknown",
+                                "role_tags": [], "evidence": "observed", "role_evidence": "unresolved"})
+    observed_count = len(members)
     unknown_slots = max(int(enemy_count or 0) - observed_count, 0)
-    for _ in range(unknown_slots):
-        candidates = [i for i, party in enumerate(parties) if len(party) < 5]
-        if not candidates:
-            break
-        chosen = min(candidates, key=lambda i: (len(parties[i]), i))
-        parties[chosen].append({
-            "profession": None,
-            "role": "Unidentified",
-            "role_tags": [],
-            "role_family": "Unidentified",
-            "evidence": "not_observed",
-            "role_evidence": "not_observed",
-            "role_inference": {
-                "label": "Unidentified",
-                "tags": [],
-                "family": "Unidentified",
-                "qualifier": "Unresolved",
-                "confidence": "unresolved",
-                "evidence": ["enemy identity and profession were not present in the report"],
-                "source_scope": "fight_color_composition",
-                "limitation": "no profession evidence",
-            },
-        })
-
+    members.extend({"profession": None, "role": "Unidentified", "primary_role": "Unknown",
+                    "role_family": "Unknown", "role_tags": [], "evidence": "not_observed",
+                    "role_evidence": "not_observed"} for _ in range(unknown_slots))
     confidence = _confidence(observed_count, int(enemy_count or 0))
-    result = []
-    for index, members in enumerate(parties, 1):
-        party_unknown = sum(1 for member in members if member["profession"] is None)
-        result.append({
-            "party": index,
-            "members": members,
-            "unknown_slots": party_unknown,
-            "open_slots": 5 - len(members),
-            "confidence": confidence,
-            "evidence": "inferred",
-        })
-    return result, unknown_slots, confidence
+    if not members:
+        return [], 0, confidence
+    parties = [[] for _ in range(math.ceil(len(members) / 5))]
+    for member in members:
+        candidates = [i for i, party in enumerate(parties) if len(party) < 5]
+        chosen = min(candidates, key=lambda i: (
+            len(parties[i]),
+            sum(m.get("primary_role") == member["primary_role"] for m in parties[i])
+            if member["primary_role"] != "Unknown" else 0, i))
+        parties[chosen].append(member)
+    return [{"party": index, "members": party,
+             "unknown_slots": sum(m["profession"] is None for m in party),
+             "open_slots": 5 - len(party), "confidence": confidence, "evidence": "display_grouping"}
+            for index, party in enumerate(parties, 1)], unknown_slots, confidence
 
 
 def _composition_time(value):
     # Overview uses EI's literal timeEnd clock, not timeStart or timeEndStd.
     match = re.search(r"(\d{4}-\d{2}-\d{2})[ T]+(?:-\s*)?(\d{2}:\d{2}:\d{2})", str(value))
     return " ".join(match.groups()) if match else None
+
+
+def _canonical_role_fights(evidence):
+    """Group v1 actors by immutable source, not optional EI end clocks.
+
+    First-seen source order is display order only. No report, filename or date
+    is converted into a clock. Invalid/duplicate actor identities fail closed.
+    """
+    if (evidence or {}).get("role_contract_version") != 1:
+        return None
+    sources, seen = {}, set()
+    # Detailed fights with zero enemies still own their source; without this a
+    # stale combined-report caption could be shown for that fight.
+    for fight in evidence.get("source_fights") or []:
+        source = fight.get("source_sha256")
+        if isinstance(source, str) and re.fullmatch(r"[0-9a-f]{64}", source):
+            group = sources.setdefault(source, {"source_sha256": source, "teams": {}, "clocks": set()})
+            if fight.get("time_end"):
+                group["clocks"].add(fight["time_end"])
+    for actor in evidence.get("appearances") or []:
+        source, target = actor.get("source_sha256"), actor.get("target_index")
+        if (not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{64}", source)
+                or type(target) is not int or target < 0):
+            raise ValueError("invalid canonical appearance identity")
+        identity = f"{source}:{target}"
+        if actor.get("appearance_id") != identity or identity in seen:
+            raise ValueError("ambiguous canonical appearance identity")
+        seen.add(identity)
+        color, profession = actor.get("team"), actor.get("profession")
+        if color not in {"red", "blue", "green", "unknown"} or not isinstance(profession, str) or not profession:
+            raise ValueError("invalid canonical appearance team/profession")
+        group = sources.setdefault(source, {"source_sha256": source, "teams": {}, "clocks": set()})
+        if actor.get("time_end"):
+            group["clocks"].add(actor["time_end"])
+        team = group["teams"].setdefault(color, {"color": color, "counts": Counter(),
+                                                "team_ids": set(), "appearances": []})
+        team["counts"][profession] += 1
+        if actor.get("team_id") is not None:
+            team["team_ids"].add(actor["team_id"])
+        team["appearances"].append(actor)
+    result = []
+    for group in sources.values():
+        if len(group["clocks"]) > 1:
+            raise ValueError("ambiguous canonical source clock")
+        result.append({"source_sha256": group["source_sha256"],
+                       "time_end": next(iter(group["clocks"]), None),
+                       "teams": [{**team, "team_ids": sorted(team["team_ids"])}
+                                 for team in group["teams"].values()]})
+    return result
+
+
+def _source_role_fight_rows(fight_rows, raw_fights):
+    """Prefer explicit source binding, retaining the unique real-clock join.
+
+    Unbound clockless sources get their own display-only rows, never guessed
+    correspondence with the Overview/input sequence. Index-only compact rows
+    carry no binding and are replaced, not interpreted as timestamped fights.
+    """
+    by_source = {raw["source_sha256"]: raw for raw in raw_fights}
+    by_clock = {}
+    for raw in raw_fights:
+        clock = _composition_time(raw.get("time_end"))
+        if clock:
+            by_clock.setdefault(clock, []).append(raw)
+    clock_counts = Counter(_composition_time(row.get("time_label")) for row in fight_rows)
+    bound, claimed, explicit = [], set(), set()
+    for original in fight_rows:
+        row = dict(original)
+        source = row.get("source_sha256")
+        if source is not None:
+            if not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{64}", source) or source in explicit:
+                raise ValueError("invalid or ambiguous canonical fight binding")
+            explicit.add(source)
+        else:
+            clock = _composition_time(row.get("time_label"))
+            matches = by_clock.get(clock, [])
+            if clock and len(matches) == 1 and clock_counts[clock] == 1:
+                source = matches[0]["source_sha256"]
+        if source in by_source:
+            if source in claimed:
+                raise ValueError("duplicate canonical source fight binding")
+            claimed.add(source)
+            row["source_sha256"] = source
+            raw_clock = _composition_time(by_source[source].get("time_end"))
+            if not raw_clock or _composition_time(row.get("time_label")) != raw_clock:
+                row["time_label"] = by_source[source].get("time_end")
+        bound.append(row)
+    if not any(row.get("source_sha256") or _composition_time(row.get("time_label")) for row in bound):
+        bound = []
+    next_index = max((int(row["index"]) for row in bound), default=0) + 1
+    for raw in raw_fights:
+        source = raw["source_sha256"]
+        if source in claimed:
+            continue
+        # A genuinely ambiguous real clock must not be resolved by source order.
+        clock = _composition_time(raw.get("time_end"))
+        if clock and (len(by_clock[clock]) != 1 or clock_counts[clock] > 1):
+            continue
+        bound.append({"index": next_index, "source_sha256": source,
+                      "time_label": raw.get("time_end"), "rgb": {},
+                      "index_semantics": "source_display_order_not_chronology"})
+        next_index += 1
+    return bound
 
 
 def _composition_snapshots(tiddlers, fight_rows, role_context=None, raw_fights=None):
@@ -478,6 +313,7 @@ def _composition_snapshots(tiddlers, fight_rows, role_context=None, raw_fights=N
         for profession, count in _PROFESSION_COUNT_RE.findall(line):
             current["counts"][profession.strip()] += int(count)
 
+    raw_by_source = {raw["source_sha256"]: raw for raw in raw_fights or [] if raw.get("source_sha256")}
     raw_by_time = {}
     for raw in raw_fights or []:
         key = _composition_time(raw.get("time_end"))
@@ -486,13 +322,20 @@ def _composition_snapshots(tiddlers, fight_rows, role_context=None, raw_fights=N
     clock_counts = Counter(_composition_time(f.get("time_label")) for f in fight_rows)
     for fight in fight_rows:
         key = _composition_time(fight.get("time_label"))
-        matches = raw_by_time.get(key, [])
-        if not key or len(matches) != 1 or clock_counts[key] != 1:
+        source = fight.get("source_sha256")
+        if source is not None:
+            matches = [raw_by_source[source]] if source in raw_by_source else []
+        else:
+            matches = raw_by_time.get(key, []) if key and clock_counts[key] == 1 else []
+        if len(matches) != 1:
             continue
+        raw = matches[0]
         index = int(fight["index"])
         snapshots = [s for s in snapshots if s["index"] != index]
-        for team in matches[0]["teams"]:
+        for team in raw["teams"]:
             snapshots.append({**team, "index": index,
+                              "source_sha256": raw.get("source_sha256"),
+                              "time_end": raw.get("time_end"),
                               "source": "detailed_gw2ei_json"})
     snapshots.sort(key=lambda s: (s["index"], s["color"]))
     output = []
@@ -518,22 +361,30 @@ def _composition_snapshots(tiddlers, fight_rows, role_context=None, raw_fights=N
             team_context.get("actor_role_evidence"), snapshot["color"]
         )
         parties, unknown_slots, confidence = estimate_enemy_subgroups(
-            professions, enemy_count, role_context=team_context
+            professions, enemy_count, role_context=team_context,
+            appearances=snapshot.get("appearances"),
         )
         output.append({
             "index": snapshot["index"],
             "time_label": fight.get("time_label"),
+            "time_end": snapshot.get("time_end"),
+            "clock_status": "observed" if snapshot.get("time_end") else "missing",
+            "source_sha256": snapshot.get("source_sha256"),
+            "index_semantics": fight.get("index_semantics", "report_fight_index"),
             "color": snapshot["color"],
             "enemy_count": enemy_count,
             "observed_profession_count": observed_count,
             "professions": professions,
             "estimated_subgroups": parties,
+            "role_counts": {family: sum(member.get("primary_role") == family
+                                       for party in parties for member in party["members"])
+                            for family in ("DPS", "support", "Unknown")},
             "unknown_slots": unknown_slots,
             "confidence": confidence,
             "composition_evidence": "observed",
             "composition_source": snapshot.get("source", "combined_report_caption"),
             "team_ids": snapshot.get("team_ids", []),
-            "party_placement_evidence": "inferred",
+            "party_placement_evidence": "not_recorded_display_grouping_only",
         })
     return output
 
@@ -1007,6 +858,10 @@ def build_enemy_intel(
     # Composition must be parsed once before the fallback strip capability can
     # be generalized, then enriched once with the complete numerical context.
     raw_fights = (actor_role_evidence or {}).get("composition_fights")
+    canonical_fights = _canonical_role_fights(actor_role_evidence)
+    if canonical_fights:
+        raw_fights = canonical_fights
+        fight_rows = _source_role_fight_rows(fight_rows, raw_fights)
     base_snapshots = _composition_snapshots(tiddlers, fight_rows, raw_fights=raw_fights)
     incoming_strips = _incoming_strip_profile(
         defense_pressure,
@@ -1100,9 +955,9 @@ def build_enemy_intel(
         "methodology": {
             "profession_counts": "observed",
             "party_placement": "inferred",
-            "roles": "skill_and_dps_validated_when_detailed_json_exists_otherwise_estimated",
+            "roles": "per_appearance_uncalibrated_estimates_otherwise_unknown",
             "exact_builds": "not_available",
-            "all_scope": "representative_average_across_snapshots",
+            "all_scope": "source_derived_appearance_counts_no_representative_actor_clones",
         },
         # Deliberately empty: report generation never makes a network/model
         # call.  A future opt-in enrichment step may populate this structure.

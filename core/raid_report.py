@@ -116,6 +116,7 @@ class _ReportPreparation:
         self.evidence = _ReportEvidenceAccumulator()
         self.evidence_failure = None
         self.outcomes_failure = None
+        self.wall_keys = []
         try:
             from core.fight_outcomes import _FightOutcomesAccumulator
             self.outcomes = _FightOutcomesAccumulator()
@@ -146,6 +147,11 @@ class _ReportPreparation:
             raise ValueError("Combiner staging must not overwrite an original EI file")
         data = json.loads(source.read_text(encoding="utf-8"))
         resolved = source.resolve()
+        try:
+            from core.sparky_wall import wall_fight_key
+            self.wall_keys.append(wall_fight_key(data) if isinstance(data, dict) else (None, None))
+        except Exception:
+            self.wall_keys.append((None, None))
         if isinstance(data, dict):
             if self.evidence_failure is None:
                 try:
@@ -219,6 +225,13 @@ class RaidReportRunner:
         self.parse_concurrency = max(1, min(int(parse_concurrency), 8))
 
     def _emit(self, stage: str, done: int, total: int, msg: str = ""):
+        # Step timing in sparkybot.log: one line when a step starts and one
+        # when it ends, so slow production runs show where the time went.
+        if done == 0 or done >= total:
+            import time as _time
+            start = getattr(self, "_run_started", None)
+            elapsed = f" (+{_time.monotonic() - start:.1f}s)" if start is not None else ""
+            logger.info("Report step %s %s/%s%s", stage, done, total, elapsed)
         if self._progress:
             self._progress(stage, done, total, msg)
 
@@ -332,6 +345,8 @@ class RaidReportRunner:
 
         self._check_cancelled()
 
+        import time as _time
+        self._run_started = _time.monotonic()
         orig_progress = self._progress
         if progress is not None:
             self._progress = progress
@@ -408,6 +423,15 @@ class RaidReportRunner:
             self.viewer_html = self._viewer_factory()
             self._emit("resolve", 1, 1, "Stats viewer ready")
         self._emit("combine", 0, 1)
+        last_permille = [0]
+
+        def _read_progress(fraction):
+            # Real progress: share of the staged fight data TopStats has read.
+            permille = min(999, int(fraction * 1000))
+            if permille >= last_permille[0] + 5:
+                last_permille[0] = permille
+                self._emit("combine", permille, 1000)
+
         dragdrop_json = self.combiner.run(
             input_dir,
             run_dir,
@@ -415,6 +439,7 @@ class RaidReportRunner:
             guild_name=self.guild_name,
             guild_id=self.guild_id,
             api_key=self.api_key,
+            read_progress=_read_progress,
         )
         standalone_html = dragdrop_json.with_suffix(".html")
         self._emit("combine", 1, 1)
@@ -443,6 +468,7 @@ class RaidReportRunner:
                 )
             self._emit("augment", 1, 1)
 
+        self._emit("polish", 0, 1)
         # Same augmentation path: pin report table headers so scrolling a
         # long fight keeps the column labels. Never fails the report.
         apply_sticky_table_headers(standalone_html)
@@ -470,12 +496,14 @@ class RaidReportRunner:
             enemy_role_evidence, player_skill_evidence = (
                 preparation.finish_evidence()
             )
+            self._emit("evidence", 1, 1)
             fight_outcomes = None
             try:
                 fight_outcomes = preparation.finish_outcomes()
             except Exception:
                 # Outcome measures are optional; the report must still build.
                 logger.warning('Fight outcome measures unavailable', exc_info=True)
+            self._emit("outcomes", 1, 1)
             current_tiddlers = json.loads(
                 dragdrop_json.read_text(encoding="utf-8")
             )
@@ -486,8 +514,10 @@ class RaidReportRunner:
             current_tiddlers = [t for t in current_tiddlers
                                 if t.get('title') != WALL_TIDDLER]
             current_tiddlers.append(report_tiddler(
-                json_paths, enabled=self.ai_enabled))
+                json_paths, enabled=self.ai_enabled,
+                fight_keys=preparation.wall_keys))
             _atomic_write_json(dragdrop_json, current_tiddlers)
+            self._emit("render", 0, 1)
             convert_report_file(
                 standalone_html,
                 current_tiddlers,

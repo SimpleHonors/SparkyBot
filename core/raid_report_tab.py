@@ -24,7 +24,7 @@ from PySide6.QtGui import QDesktopServices
 
 from core import theme
 from core.raid_report import ReportResult
-from core.raid_report_progress import progress_state
+from core.raid_report_progress_view import ReportProgressView
 from core.raid_session import LogInfo
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ class RaidReportTab(QWidget):
 
     def __init__(self, *, discover, select_session, select_today,
                  select_recent=None, runner_factory, publish,
-                 discovery_root=None, parent=None):
+                 discovery_root=None, ai_enabled=None, parent=None):
         super().__init__(parent)
 
         self._discover = discover
@@ -68,6 +68,7 @@ class RaidReportTab(QWidget):
         self._select_recent = select_recent
         self._runner_factory = runner_factory
         self._publish_fn = publish
+        self._ai_enabled = ai_enabled or (lambda: False)
 
         self.sig_progress.connect(self._on_progress)
         self.sig_done.connect(self._on_done)
@@ -281,6 +282,8 @@ class RaidReportTab(QWidget):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setVisible(False)
         layout.addWidget(self.progress_bar)
+        self._progress_view = ReportProgressView(
+            self.progress_bar, self.status_label, self)
 
         # 8. Post-success row — plain buttons, themed by the central QSS
         post_row = QHBoxLayout()
@@ -637,8 +640,12 @@ class RaidReportTab(QWidget):
     def _start_generate(self, selected: list[LogInfo], name: str):
         self._set_running(True)
         self._show_details_btn.setVisible(False)
-        self.status_label.setText("Getting things ready…")
         theme.set_state(self.status_label, "busy")
+        try:
+            ai_on = bool(self._ai_enabled())
+        except Exception:
+            ai_on = False
+        self._progress_view.start(len(selected), ai_on)
 
         def _run():
             try:
@@ -663,10 +670,7 @@ class RaidReportTab(QWidget):
     @Slot(str, int, int, str)
     def _on_progress(self, stage: str, current: int, total: int,
                      detail: str):
-        percent, msg = progress_state(stage, current, total)
-        self.progress_bar.setValue(percent)
-        if msg:
-            self.status_label.setText(msg)
+        self._progress_view.update(stage, current, total)
 
     @Slot(object)
     def _on_done(self, result: ReportResult):
@@ -782,6 +786,7 @@ class RaidReportTab(QWidget):
             not running and self.last_result is not None)
         self.progress_bar.setVisible(running)
         if not running:
+            self._progress_view.stop()
             self.progress_bar.setValue(0)
             self._after_generation |= self._sync_scope()
             if self._rows_scope != self._scope:

@@ -74,7 +74,7 @@ class SilentFailureGuard:
         logger.warning(
             "silent_failure: no reasoning_content fallback, "
             "completion_tokens=%d max_tokens=%d content=%r",
-            ct, max_tokens, response.get("choices", [{}])[0].get("message", {}).get("content", "")[:50]
+            ct, max_tokens, (response.get("choices", [{}])[0].get("message", {}).get("content") or "")[:50]
         )
         return "", "retry_required"
 
@@ -91,7 +91,7 @@ class CallResult:
         choice = response.get("choices", [{}])[0]
         msg = choice.get("message", {})
         return cls(
-            content=msg.get("content", ""),
+            content=msg.get("content") or "",
             finish_reason=choice.get("finish_reason", "unknown"),
             completion_tokens=response.get("usage", {}).get("completion_tokens", 0),
         )

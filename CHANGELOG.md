@@ -1,13 +1,44 @@
 # Changelog
 
-## Unreleased
-
-- Fix Fight Summary file-list refresh, loading/error states and stale folder results.
-- Read explicit poison hit counts and restore the native Poison Coverage plot, keeping unavailable output separate.
-- Simplify existing report wording and group food/utility observations with validated coverage counts.
-- Reuse detailed-log decodes for native report evidence before combiner staging.
-
 All notable changes to SparkyBot will be documented in this file.
+
+## [2.4.0] — 2026-12-11
+
+### Added
+
+- Enemy roles: the end-of-night report estimates each enemy player's role
+  (support or DPS) from the skills they cast, checked against measured squad
+  output. Low-confidence calls stay "Role not inferred" instead of guessing.
+- Enemy composition view: each opponent's typical group, shown in groups of
+  five, with per-fight detail.
+- A real progress bar for End Run and Raid Report. It moves only when work
+  finishes (fights read, combiner input read, steps completed) and shows step
+  and total elapsed time.
+
+### Changed
+
+- End-of-night reports build faster. The combiner no longer updates its
+  cross-night database, so the report's historical High Scores and
+  Leaderboard tabs no longer appear; each report covers only its own night.
+- Team colors: SparkyBot reads each fight's red, green, and blue team IDs from
+  Elite Insights' WvW map data, and falls back to an updated known-ID table
+  (including the December 2026 IDs 708, 2778, and 2780). Fights from recent
+  matchups no longer show enemy teams as "Enemy" or unknown.
+
+### Fixed
+
+- End Run no longer freezes the app for a minute or more when the log folder
+  is a network share with many logs.
+- Fight Summary file-list refresh, loading and error states, and stale folder
+  results.
+- Explicit poison hit counts and the native Poison Coverage plot, keeping
+  unavailable output separate.
+- Simpler report wording, and food/utility observations grouped with
+  validated coverage counts.
+- AI commentary no longer fails when a reasoning model returns no text.
+
+Windows binaries for this release are unsigned under an explicit release
+exception. Windows may display an unknown-publisher or SmartScreen warning.
 
 ## [2.3.3] — 2026-09-27
 

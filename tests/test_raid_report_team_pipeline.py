@@ -35,26 +35,29 @@ def test_staged_ei_colors_follow_each_fights_map_without_changing_source(tmp_pat
     assert json.loads(dest.read_text())['targets'][0]['teamID'] == 705
 
 
-def test_unknown_or_conflicting_ids_never_inherit_static_colors(tmp_path):
+def test_unknown_ids_stay_unknown_and_known_ids_fall_back(tmp_path):
     import pytest
     source, dest = tmp_path / 'source.json', tmp_path / 'staged.json'
     mapping = {'redTeamID': 707, 'greenTeamID': 2778, 'blueTeamID': 433}
-    for maps, team_id in [
-        ({'wvWMapData': mapping}, 705),  # static Red, but not this fight's Red
-        ({'wvWMapData': mapping}, '707'),
-        ({'wvWMapData': mapping}, True),
-        ({'wvWMapData': mapping}, 0),
-        ({'wvWMapData': mapping}, -1),
-        ({}, 707),
-        ({'wvWMapData': {**mapping, 'greenTeamID': 707}}, 707),
+    for maps, team_id, expected in [
+        # Not in this fight's map data: the known-ID table (core.team_ids) decides.
+        ({'wvWMapData': mapping}, 705, 705),
+        ({}, 707, 705),
+        ({'wvWMapData': {**mapping, 'greenTeamID': 707}}, 707, 705),
         ({'wvWMapData': mapping, 'wvwMapData': {**mapping, 'redTeamID': 2778,
-                                               'greenTeamID': 707}}, 707),
+                                               'greenTeamID': 707}}, 707, 705),
+        # Invalid or unknown IDs never get a color.
+        ({'wvWMapData': mapping}, '707', 0),
+        ({'wvWMapData': mapping}, True, 0),
+        ({'wvWMapData': mapping}, 0, 0),
+        ({'wvWMapData': mapping}, -1, 0),
+        ({'wvWMapData': mapping}, 9001, 0),
     ]:
         source.write_text(json.dumps({**maps, 'targets': [{'teamID': team_id}]}))
         original = source.read_bytes()
         raid_report._stage_combiner_json(source, dest)
-        assert json.loads(dest.read_text())['targets'][0]['teamID'] == 0
-        assert source.read_bytes() == original  # original unknown ID preserved
+        assert json.loads(dest.read_text())['targets'][0]['teamID'] == expected
+        assert source.read_bytes() == original  # original ID preserved
     with pytest.raises(ValueError, match='original EI'):
         raid_report._stage_combiner_json(source, source)
     assert source.read_bytes() == original

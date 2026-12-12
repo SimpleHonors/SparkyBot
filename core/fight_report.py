@@ -418,19 +418,21 @@ class FightReport:
     def _map_team_id(self, team_id: int) -> str:
         """Map GW2 WvW team IDs to color names.
 
-        Values sourced from MzFightReporter's ParseBot.mapTeamID().
-        WvW and Guild Hall IDs both included.
+        EI's per-fight WvW map data (redTeamID/blueTeamID/greenTeamID) wins,
+        because ArenaNet changes team IDs between matchups. core.team_ids
+        covers logs without usable map data and Guild Hall fights.
         """
-        RED = {697, 705, 706, 707, 882, 885, 886, 2520, 2543}
-        GREEN = {39, 2739, 2741, 2752, 2763, 2767}
-        BLUE = {432, 433, 1277, 1282, 1989}
+        mapping = self.data.get('wvWMapData') or self.data.get('wvwMapData')
+        if isinstance(mapping, dict) and type(team_id) is int and team_id > 0:
+            colors = {color for color in ('Red', 'Green', 'Blue')
+                      if mapping.get(f"{color.lower()}TeamID") == team_id}
+            if len(colors) == 1:
+                return colors.pop()
 
-        if team_id in RED:
-            return "Red"
-        if team_id in GREEN:
-            return "Green"
-        if team_id in BLUE:
-            return "Blue"
+        from core.team_ids import static_team_color
+        color = static_team_color(team_id)
+        if color:
+            return color.capitalize()
 
         logger.warning(f"Unmapped teamID {team_id} — update _map_team_id")
         return "Enemy"

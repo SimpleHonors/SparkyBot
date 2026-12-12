@@ -66,9 +66,6 @@ def test_team_scope_carries_only_its_own_night_evidence(tmp_path):
     scopes = {row["id"]: row for row in intel["scopes"]}
     assert scopes["red"]["role_validation"] == evidence["teams"]["red"]
     assert scopes["blue"]["role_validation"]["professions"]["Holosmith"]["traits"] == []
-    for fight in intel["fights"]:
-        inference = fight["estimated_subgroups"][0]["members"][0]["role_inference"]
-        assert bool(inference["build_evidence"]) == (fight["color"] == "red")
 
 
 def test_legacy_profession_evidence_is_never_assigned_to_a_color():
@@ -80,8 +77,6 @@ def test_legacy_profession_evidence_is_never_assigned_to_a_color():
     for scope in intel["scopes"]:
         assert scope["role_validation"]["professions"] == {}
         assert scope["role_validation"]["status"] == "team_attribution_unavailable"
-    for fight in intel["fights"]:
-        assert fight["estimated_subgroups"][0]["members"][0]["role_inference"]["build_evidence"] == []
 
 
 @pytest.mark.parametrize("team", [None, 0, -1, True, "9001", 9001.0, 99999])
@@ -121,8 +116,9 @@ def test_missing_or_ambiguous_color_mapping_remains_unknown(mapping):
     assert _enemy_team(target(), {"wvwMapData": mapping}) == (9001, "unknown")
 
 
-def test_do_not_guess_colors_from_legacy_numeric_team_id():
-    assert _enemy_team(target(705), {}) == (705, "unknown")
+def test_known_team_id_without_map_data_uses_team_table():
+    assert _enemy_team(target(705), {}) == (705, "red")
+    assert _enemy_team(target(9001), {}) == (9001, "unknown")
 
 
 def test_unique_major_trait_and_ei_proc_proof_are_both_required(tmp_path):

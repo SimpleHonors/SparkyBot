@@ -10,8 +10,9 @@ def test_actual_ei_casing_and_conflicting_legacy_alias():
     for team, color in [(707, "red"), (2778, "green"), (9999, "unknown")]:
         assert _enemy_team({"teamID": team}, {"wvWMapData": mapping}) == (team, color)
         assert _enemy_team({"teamID": team}, {"wvwMapData": mapping}) == (team, color)
+    # Contradictory map data falls back to the known-ID table (core.team_ids).
     assert _enemy_team({"teamID": 2778}, {"wvWMapData": mapping,
-        "wvwMapData": {"redTeamID": 2778}}) == (2778, "unknown")
+        "wvwMapData": {"redTeamID": 2778}}) == (2778, "green")
 
 
 def test_fallback_unknown_and_unrecognized_caption_boundaries():
@@ -61,4 +62,3 @@ def test_raw_composition_overrides_captions_by_end_clock_and_shares_team_evidenc
     assert green['traits'] == []
     red = scopes['red']['role_validation']['professions']['Holosmith']
     assert red['traits'][0]['observed_percent'] == 100
-    assert rows[(9, 'green')]['estimated_subgroups'][0]['members'][0]['role_inference']['build_evidence'] == []

@@ -55,7 +55,6 @@ from core.gui_settings import ProcessFilesWidget, SettingsWindow
 from core import helplinks
 from core.helplinks import help_url as _help_url
 from core.raid_session import discover_logs
-from core.raid_report_progress import progress_state
 from core.run_session import (
     RESUME_WINDOW_HOURS, STALE_HINT_HOURS, RunSession, collect_run_logs,
     format_elapsed,
@@ -1026,6 +1025,10 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _show_run_idle(self):
+        view = getattr(self, "_run_progress_view", None)
+        if view is not None:
+            view.stop()
+            self._run_progress_view = None
         self._run_tick_timer.stop()
         self._run_scan_timer.stop()
         self._run_fight_count = 0
@@ -1214,6 +1217,7 @@ class MainWindow(QMainWindow):
     def _launch_run_report_worker(self, selected: list, name: str,
                                   auto_post: bool):
         """Worker half of _start_run_report — busy UI must already be up."""
+        self._run_selected_count = len(selected)
         config = self.config
 
         def _work():
@@ -1237,10 +1241,14 @@ class MainWindow(QMainWindow):
                          detail: str):
         if self.run_panel is None:
             return
-        percent, msg = progress_state(stage, current, total)
-        self.run_progress.setValue(percent)
-        if msg:
-            self.run_status_label.setText(msg)
+        view = getattr(self, "_run_progress_view", None)
+        if view is None:
+            from core.raid_report_progress_view import ReportProgressView
+            view = ReportProgressView(self.run_progress, self.run_status_label, self)
+            # This version has no end-of-run AI review step to wait for.
+            view.start(getattr(self, "_run_selected_count", 0) or total, False)
+            self._run_progress_view = view
+        view.update(stage, current, total)
 
     def _on_run_done(self, result):
         self._run_report_busy = False
