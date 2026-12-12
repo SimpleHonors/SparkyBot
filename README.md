@@ -1,134 +1,64 @@
 # SparkyBot
 
-### The unhinged Guild Wars 2 WvW log analyst for Discord, Twitch, and complete end-of-night reports.
+ArcDPS records your Guild Wars 2 WvW fights. SparkyBot uses Elite Insights to read the logs, posts fight summaries to Discord or Twitch, and builds an HTML session report. Optional AI commentary adds the trash talk. Leave it off and you still get the numbers.
 
-ArcDPS writes the log. SparkyBot parses the fight, posts the useful numbers,
-and says what your guildies were about to say—only faster and with receipts.
+Not affiliated with ArenaNet. Barely affiliated with good taste.
 
-Not affiliated with ArenaNet. Barely affiliated with good taste. Extremely good
-at its job.
+![SparkyBot Home screen in a dark theme](docs/screenshots/v2-home.png)
 
-> Sparky's optional AI commentary talks trash by default. The numbers work
-> without the mouth. Your call.
+## Install on Windows
 
-![SparkyBot desktop app in Workbench Dark](docs/screenshots/v2-home.png)
+1. Download the file ending in `-Setup.exe` from the [latest SparkyBot release](https://github.com/SimpleHonors/SparkyBot/releases/latest). Run the installer, then open SparkyBot to start setup. The Windows download does not require a separate Python installation.
+2. To record new fights, enable WvW combat logging in [ArcDPS](https://www.deltaconnected.com/arcdps/). You can also process logs you already have. Choose the folder containing your logs in the setup wizard or Settings.
+3. For parsing, install the Windows x64 **.NET Runtime** required by your [Elite Insights CLI](https://github.com/baaron4/GW2-Elite-Insights-Parser/releases/latest). Current CLI versions (v3.33 and later) require [.NET 10](https://dotnet.microsoft.com/en-us/download/dotnet/10.0); older CLI versions can require .NET 8. SparkyBot downloads the parser during fresh setup and the report combiner when first needed, so set up those tools before relying on them offline.
 
-## The report got a glow-up. Sparky kept the receipts.
+## Before your first fight
 
-- **Less squinting, more answers.** Refreshed Simple and Pro views put totals
-  beside rates, make damage and support rankings easier to read, and keep the
-  important numbers visible on smaller screens.
-- **Wall of Fame. Yes, even that guy.** See who Sparky called out, what for,
-  and the original commentary from fights in the report. It uses saved AI
-  comments—not newly invented memories of your raid.
-- **Enemy Intel still has receipts.** Compare your squad with each enemy color,
-  inspect observed professions and incoming skill pressure, then drill into
-  estimated subgroups, role candidates, strips, CC, and build fingerprints.
-- **One file, three levels of nerd.** Pro gives the detailed analysis,
-  Simple keeps the highlights, and Classic remains for the no-fun league.
-- **Player Compare steals the homework.** Put two squad players side by side for
-  damage, support, healing, weapons, rotations, skill shares, consumables, and
-  observed trait evidence when the logs include it.
-- **It has outfits.** Reports include Graphite, Midnight, Blackout, and Studio
-  Light skins. The desktop app has its own themes and remembers your choice.
+**Choose whether to upload your logs.** With Discord fight posting enabled, SparkyBot uploads each qualifying fight’s **original ArcDPS log** to dps.report by default, before it sends the Discord message. To disable those uploads, turn off **Settings → Fight Reports → Upload fights to dps.report and show report links** before processing fights. You can still post the statistics without a hosted link.
 
-![Sparky Pro Enemy Intel comparing an anonymized squad with one enemy color](docs/screenshots/v222-enemy-intel.png)
+- **Discord:** Paste a channel webhook URL into SparkyBot’s Discord settings. Individual fights use the active fight destination. The session report uses the same destination by default, but you can choose another in Settings.
+- **Twitch:** Enable Twitch for a shorter fight summary in chat. The session report attachment goes to Discord, not Twitch.
+- **Commentary:** AI is off by default. To get commentary, choose a provider or compatible local server and enable AI before processing the fights.
+- **Guild setup:** **File → Create Guild Setup File** exports Discord routing. Share it privately with people you trust to post to those channels: it contains working webhook URLs for every configured destination. Members load it with **File → Use Guild Setup File**. It does not contain AI keys, Twitch credentials, player history, or local paths.
 
-![SparkyBot Raid Report settings in Workbench Dark](docs/screenshots/v2-settings-raid-reports.png)
+## Record fights and build the session report
 
-## What it does
+1. In one-button run mode, click **Start Run** before the raid. The watcher processes new log files after they stop changing; it does not backfill files already in the folder. Use **Process Files** for existing logs. Fights that pass your posting filters can get a Discord summary with KDR, downs, kills, deaths, and damage details.
+2. After the last fight, let processing and any commentary you want included finish. Then click **End Run**. Check **Post it to Discord when done** if you want to send the session report. It starts checked and remembers your choice. Clearing it does not undo earlier individual fight posts or log uploads.
+3. To build a report manually, open **Fight Summary** in the sidebar, select the fights, and build the report. From that page you can open the HTML locally or post it. A report can be built from the readable fights even if another selected log fails to parse.
 
-- Watches ArcDPS logs and processes completed fights automatically.
-- Posts quick KDR, downs, kills, deaths, damage, and optional AI commentary.
-- Builds a local HTML night report with sortable fights, detailed player stats,
-  skill-share charts, boon/support/healing tables, high scores, and Enemy Intel.
-- Supports Discord webhooks, Twitch chat, optional voice, manual file processing,
-  raid sessions, optional dps.report links, and guild setup files.
-- Keeps AI optional. Fight parsing and reports work without it.
-
-## Install
-
-For Windows, you'll need [ArcDPS](https://www.deltaconnected.com/arcdps/) with
-combat logging enabled and the
-[.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
-used by the Guild Wars 2 Elite Insights parser.
-
-1. Download the Windows installer (the file ending in `-Setup.exe`) from the
-   [latest release](https://github.com/SimpleHonors/SparkyBot/releases/latest).
-2. Double-click it.
-3. Follow the first-run setup.
-
-No Python scavenger hunt. No command prompt audition.
-
-## Your first raid
-
-1. **Point Sparky at your ArcDPS log folder** in the setup wizard or Settings.
-2. **Choose where to post.** For Discord, create a webhook under **Channel
-   Settings → Integrations → Webhooks**, then paste its URL into SparkyBot.
-   Individual fights and the night report can go to different destinations.
-3. **Want commentary? Enable AI before the fights are processed.** Choose a
-   provider or a compatible local server in Settings. Leave it off for stats
-   without the heckling.
-4. **Click Start Run before the raid.** After the last fight, let processing
-   and any AI commentary finish, then click **End Run** to build the report.
-   You can also select logs manually from the report page.
-5. **Open the HTML in your browser or post it to Discord.** When posting,
-   Sparky sends the overview followed by the report file; large reports may
-   arrive as a ZIP—extract it first.
-
-Guild leaders can share Discord routing through **File → Create Guild Setup
-File**. Members load it with **File → Use Guild Setup File**.
+When posting the session report, SparkyBot sends the overview first and the HTML attachment second. Larger reports may arrive as a ZIP; extract the HTML before opening it. If you see only the overview, check for the attachment before assuming the report arrived.
 
 ## Reading the report
 
-**Simple**, **Pro**, and **Classic** are views of the same night in one HTML
-file. Simple gets you to the highlights; Pro adds the detailed comparisons
-and drilldowns. Report data and the Simple/Pro interface are embedded for
-local viewing; Classic may still need an internet connection for external
-assets.
+One HTML file contains **Simple** for highlights, **Pro** for comparisons and drilldowns, and **Classic** for the original report layout. Simple and Pro embed their interface and report data for local viewing. Classic may fetch external assets. The native views offer Graphite, Midnight, Blackout, and Studio Light skins; the desktop app remembers its own theme separately.
 
-Enemy composition and skill pressure come from observed combat data; enemy
-subgroups and roles are estimates. Trait evidence means an observed signal,
-not a complete equipment inspection. Confident nonsense is still nonsense.
+- **Damage, healing, and support:** Compare totals and rates, including separate rankings for cleanses and boon strips. On smaller screens, open a row’s **Details** for secondary values. Healing and other sections depend on what the logs recorded.
+- **Enemy Intel:** Select an enemy color to compare profession composition in fights where that color appeared. Incoming skill pressure, boon strips received, and crowd control received describe **all opponents combined**, not the selected color. In a mixed-color fight, whole-fight totals are not one team’s contribution. Each enemy’s role (support or DPS) is estimated from the skills that enemy cast; when the evidence is weak, the report shows **Role not inferred**. Enemy subgroups are a display grouping, not recorded party membership.
+- **Player Compare:** Compare two squad entries with detailed log evidence or exported skill tables. Where available, compare damage, support, healing, observed weapons and consumables, skill shares, frequently used skills, and common consecutive casts. This is not a full rotation replay. A recorded trait trigger is evidence for that trait, not an inspection of the player’s full build.
+- **High Scores:** Scores cover the fights in this report only. SparkyBot no longer keeps cross-raid leaderboard history.
+- **Wall of Fame:** With AI enabled for report generation, the Wall shows saved final comments that can be matched to the selected fights and identifiable players. Topic labels are inferred from the comment. Old logs without saved commentary do not acquire quotes when you build a report. If a comment finished after you built the report, regenerate it to pick it up.
 
-**Wall of Fame** appears when AI is enabled for report generation and draws
-from locally saved final fight comments. Only comments matching the report's
-fights are included. Old logs without saved commentary won't grow quotes just
-because you generate a report. If you built it before the last AI response
-finished, regenerate it to pick up that comment.
-
-High Scores describe the selected night. Long-term leaderboards, when present,
-are labeled separately and use accumulated history across raids.
+![Enemy Intel comparing squad and opponent profession averages](docs/screenshots/v222-enemy-intel.png)
 
 ## Data and sharing
 
-Parsing and report generation run locally. Shared reports include player names,
-account identifiers, combat stats, and any included AI comments or leaderboards.
-Guild setup exports include Discord webhooks, but not AI keys, Twitch credentials,
-player history, or local paths.
+Parsing and report generation run on your computer. SparkyBot caches parsed fight data locally by default. Shared reports can contain player names, account identifiers, combat statistics, and saved commentary.
 
-Optional integrations send their inputs to the services you select: posts to
-Discord/Twitch, fight summaries and prompt context to AI, spoken text to voice,
-and combat logs to dps.report when uploads are enabled. AI and voice can use
-compatible local endpoints. Updates and tool downloads use GitHub; Classic
-report assets may also load from the web.
+Discord and Twitch receive the posts you enable. Hosted fight links use the original-log upload described above. AI providers receive derived fight facts and prompt context; speech providers receive the commentary text to synthesize. Playing speech locally does not, by itself, mean it was synthesized locally. AI and speech can use compatible local endpoints. App updates and tool downloads contact GitHub.
 
-## Help and source use
+## Help, source, and credits
 
-- [In-app help pages](docs/help/README.md)
-- [Log-tool interoperability and credits](docs/WVW_LOG_TOOL_INTEROPERABILITY.md)
-- Source launch: install `requirements.txt` in a Python virtual environment,
-  then run `python bootstrap.py` from the repository folder.
-- Bugs and requests: [GitHub Issues](https://github.com/SimpleHonors/SparkyBot/issues)
+- [Online help pages](docs/help/README.md)
+- [Bugs and feature requests](https://github.com/SimpleHonors/SparkyBot/issues)
+- [Community log-tool interoperability and credits](docs/WVW_LOG_TOOL_INTEROPERABILITY.md)
 
-## Credits
+To run from a source checkout on Windows, use 64-bit Python 3.12. From the repository folder:
 
-SparkyBot uses the
-[GW2 Elite Insights Parser](https://github.com/baaron4/GW2-Elite-Insights-Parser)
-and interoperates with several community WvW log tools. Exact relationships and
-license boundaries are documented in the interoperability guide above.
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe bootstrap.py
+```
 
-## License
-
-[MIT](LICENSE). Third-party components retain their own licenses under
-`THIRD_PARTY_LICENSES/`.
+SparkyBot uses the [Elite Insights CLI](https://github.com/baaron4/GW2-Elite-Insights-Parser) to parse fights and the separately downloaded [GW2 EI Log Combiner](https://github.com/Drevarr/GW2_EI_log_combiner) for session reports. SparkyBot is [MIT-licensed](LICENSE). Third-party components retain their own licenses; see [LICENSES.md](LICENSES.md) and the [Elite Insights notice](THIRD_PARTY_LICENSES/GW2-Elite-Insights-Parser.LICENSE).
