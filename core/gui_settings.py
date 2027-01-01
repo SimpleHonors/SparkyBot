@@ -3130,6 +3130,8 @@ class SettingsWindow(QWidget):
         self.raidreport_cache_enabled.setChecked(self.config.raidreport_cache_enabled)
         self.raidreport_poison_tab.setChecked(self.config.raidreport_poison_tab)
         self.raidreport_always_zip.setChecked(self.config.raidreport_always_zip)
+        self.raidreport_compact_oversize.setChecked(self.config.raidreport_compact_oversize)
+        self.raidreport_replay_details.setChecked(self.config.raidreport_replay_details)
         default_view_index = self.raidreport_default_view.findData(
             self.config.raidreport_default_view
         )
@@ -3288,6 +3290,8 @@ class SettingsWindow(QWidget):
         cfg('RaidReport', 'raidreportCacheEnabled', str(self.raidreport_cache_enabled.isChecked()).lower())
         cfg('RaidReport', 'raidreportPoisonTab', str(self.raidreport_poison_tab.isChecked()).lower())
         cfg('RaidReport', 'raidreportAlwaysZip', str(self.raidreport_always_zip.isChecked()).lower())
+        cfg('RaidReport', 'raidreportCompactOversize', str(self.raidreport_compact_oversize.isChecked()).lower())
+        cfg('RaidReport', 'raidreportReplayDetails', str(self.raidreport_replay_details.isChecked()).lower())
         cfg(
             'RaidReport',
             'reportDefaultView',
@@ -4057,6 +4061,20 @@ class SettingsWindow(QWidget):
             "instead of opening the file directly."
         )
         options_layout.addWidget(self.raidreport_always_zip)
+
+        self.raidreport_compact_oversize = QCheckBox(
+            "Omit map replay from the Discord copy only if the ZIP is too large")
+        self.raidreport_compact_oversize.setToolTip(
+            "Keep the full session report on this computer. If even a ZIP is too "
+            "large, send the timelines and statistics without replay tracks.")
+        options_layout.addWidget(self.raidreport_compact_oversize)
+
+        self.raidreport_replay_details = QCheckBox("Extra replay detail from combat logs")
+        self.raidreport_replay_details.setToolTip(
+            "Use AxiLog locally for additional map positions, skill interrupts, "
+            "strips and crowd control when the recording matches Elite Insights. "
+            "This can take longer. It does not upload combat logs.")
+        options_layout.addWidget(self.raidreport_replay_details)
 
         layout.addWidget(options_group)
         layout.addStretch()

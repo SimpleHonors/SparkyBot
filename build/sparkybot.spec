@@ -22,6 +22,8 @@ a = Analysis(
     datas=[
         (os.path.join(_repo_root, 'prompts'), 'prompts'),
         (os.path.join(_repo_root, 'assets'), 'assets'),
+        (os.path.join(_repo_root, 'THIRD_PARTY_LICENSES'), 'THIRD_PARTY_LICENSES'),
+        (os.path.join(_repo_root, 'LICENSES.md'), '.'),
         (os.path.join(_repo_root, 'core', 'trait_evidence_catalog.json'), 'core'),
         (os.path.join(_repo_root, 'core', 'enemy_role_model.json'), 'core'),
         # GW2EI is NOT bundled in _internal.  It must be placed next to
@@ -31,6 +33,7 @@ a = Analysis(
         # prefers that location when frozen.
     ],
     hiddenimports=[
+        'axilog.axilog',
         'PySide6.QtMultimedia',
         'PySide6.QtMultimediaWidgets',
         'PySide6.QtTextToSpeech',

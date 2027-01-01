@@ -85,6 +85,7 @@ _TRACKED_CHECKBOXES = (
     "enable_twitch", "twitch_use_tls", "enable_tts", "tts_discord_attach",
     "tts_el_speaker_boost", "raidreport_cache_enabled",
     "raidreport_poison_tab", "raidreport_always_zip", "run_autopost",
+    "raidreport_compact_oversize", "raidreport_replay_details",
     "dpsreport_enabled",
 )
 _TRACKED_SPINS = (
@@ -462,6 +463,8 @@ class SettingsDialog(QDialog):
                     self._pair(e.raidreport_output_dir, e.raidreport_output_browse_btn))
         form.addRow("", e.raidreport_cache_enabled)
         form.addRow("", e.raidreport_always_zip)
+        form.addRow("", e.raidreport_compact_oversize)
+        form.addRow("", e.raidreport_replay_details)
         form.addRow("", e.raidreport_poison_tab)
         layout.addWidget(output)
 

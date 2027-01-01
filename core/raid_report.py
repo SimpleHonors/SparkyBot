@@ -1,13 +1,15 @@
 """Raid Report pipeline orchestrator — glue log discovery → combiner → bake."""
 
+import hashlib
 import json
 import logging
 import re
-import shutil
+import uuid
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, field, replace
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from core.raid_session import (
@@ -44,6 +46,62 @@ class ReportResult:
     failed_count: int = 0
     failed_names: tuple = ()
     generated_date: date = field(default_factory=date.today)
+    fight_times: tuple = ()
+    html_digest: str = ""
+    json_digest: str = ""
+
+    def verify_files(self):
+        """Never authorize a renamed/replaced report as the original result."""
+        for path, expected in ((self.html_path, self.html_digest), (self.json_path, self.json_digest)):
+            if expected:
+                try:
+                    with Path(path).open('rb') as handle:
+                        actual = hashlib.file_digest(handle, 'sha256').hexdigest()
+                except OSError as exc:
+                    raise ValueError('The selected session report is no longer available.') from exc
+                if actual != expected:
+                    raise ValueError('The selected session report changed. Nothing was sent.')
+
+
+def _save_pair(folder, title, html_source, json_source):
+    # Exclusive creation protects older files even if the disk is shared.
+    title = title.strip(' .')[:105] or 'Session report'
+    for attempt in range(4):
+        label = title if not attempt else f'{title} - {uuid.uuid4().hex[:12]}'
+        paths = (folder / (label + '.html'), folder / (label + '.json'))
+        owned, digests = [], []
+        try:
+            for src, dst in zip((html_source, json_source), paths):
+                checksum = hashlib.sha256()
+                with src.open('rb') as inp, dst.open('xb') as out:
+                    owned.append(dst)
+                    for chunk in iter(lambda: inp.read(1024 * 1024), b''):
+                        checksum.update(chunk)
+                        out.write(chunk)
+                digests.append(checksum.hexdigest())
+            return (*paths, *digests)
+        except BaseException as exc:
+            for path in owned:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning('Could not discard incomplete session report')
+            if not isinstance(exc, FileExistsError) or attempt == 3:
+                raise
+
+
+@contextmanager
+def report_for_post(result: ReportResult, name: str):
+    """Give only this post a new name, never rename the saved report."""
+    # A private snapshot keeps the same name, card and file together even
+    # if the next generation finishes while this upload is in progress.
+    name = name.strip() or result.name
+    with tempfile.TemporaryDirectory(prefix='sb-post-') as folder:
+        html, data, _, _ = _save_pair(Path(folder), _sanitize_filename(name),
+                                     result.html_path, result.json_path)
+        staged = replace(result, name=name, html_path=html, json_path=data)
+        staged.verify_files()
+        yield staged
 
 
 class RaidReportCancelled(Exception):
@@ -53,7 +111,9 @@ class RaidReportCancelled(Exception):
 def _sanitize_filename(name: str) -> str:
     safe = re.sub(r"[^a-zA-Z0-9 \-\.\(\)]", "_", name)
     safe = re.sub(r"_+", "_", safe)
-    safe = safe.strip("_")
+    safe = safe.strip("_ .")[:100].rstrip(" .") or "Session report"
+    if re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", safe.split(".")[0].rstrip(), re.I):
+        safe = "_" + safe
     return safe
 
 
@@ -112,8 +172,11 @@ def _stage_combiner_document(source: Path, destination: Path, data) -> None:
 class _ReportPreparation:
     """One document at a time; failures surface at the original viewer boundary."""
 
-    def __init__(self):
+    def __init__(self, *, capture_fights=False):
         self.evidence = _ReportEvidenceAccumulator()
+        self.capture_fights = capture_fights
+        self.details = []
+        self.fight_times = []
         self.evidence_failure = None
         self.outcomes_failure = None
         self.wall_keys = []
@@ -142,7 +205,7 @@ class _ReportPreparation:
             error = RuntimeError(message)
         raise error
 
-    def stage(self, source, destination):
+    def stage(self, source, destination, *, raw=None):
         if source.resolve() == destination.resolve():
             raise ValueError("Combiner staging must not overwrite an original EI file")
         data = json.loads(source.read_text(encoding="utf-8"))
@@ -153,6 +216,9 @@ class _ReportPreparation:
         except Exception:
             self.wall_keys.append((None, None))
         if isinstance(data, dict):
+            self.fight_times.append((data.get('timeStart'), data.get('timeEnd')))
+            if self.capture_fights:
+                self._collect_replay(data, raw)
             if self.evidence_failure is None:
                 try:
                     self.evidence.feed(data, resolved)
@@ -168,6 +234,27 @@ class _ReportPreparation:
                     self.outcomes_failure = self._failure(exc)
                     self.outcomes = None
         _stage_combiner_document(source, destination, data)
+
+    def _collect_replay(self, data, raw):
+        """Collect from original EI IDs, before staging the combiner copy."""
+        from core.combat_review import extract
+
+        recording, casts, lanes = [], {}, {}
+        if raw is not None:
+            from core.axilog_reader import matched_series
+            try:
+                path, expected_hash = raw
+                lanes = matched_series(path, expected_hash, data,
+                                       on_recording=recording.append, on_casts=casts.update)
+            except OSError:
+                logger.debug('The selected recording is unavailable for extra replay detail')
+        try:
+            frame = extract(dict(data, sparkyLanes=lanes) if lanes else data,
+                            recording=recording[0] if recording else None, cast_sources=casts)
+            if frame:
+                self.details.append(frame)
+        except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):
+            logger.warning('One fight did not have usable timeline evidence')
 
     def finish_evidence(self):
         if self.evidence_failure is not None:
@@ -202,7 +289,8 @@ class RaidReportRunner:
                  report_default_view="sparky",
                  dpsreport_links_enabled=True,
                  ai_enabled=False,
-                 parse_concurrency=4):
+                 parse_concurrency=4,
+                 replay_details=False):
         self.log_folder = Path(log_folder)
         self.cache = cache
         self.parse_log = parse_log
@@ -222,6 +310,7 @@ class RaidReportRunner:
         self.report_default_view = report_default_view
         self.dpsreport_links_enabled = bool(dpsreport_links_enabled)
         self.ai_enabled = bool(ai_enabled)
+        self.replay_details = bool(replay_details)
         self.parse_concurrency = max(1, min(int(parse_concurrency), 8))
 
     def _emit(self, stage: str, done: int, total: int, msg: str = ""):
@@ -241,7 +330,7 @@ class RaidReportRunner:
 
     def _parse_missing_logs(self, logs: list[LogInfo], *,
                             total_selected: int,
-                            done_already: int) -> tuple[list[Path], list[str]]:
+                            done_already: int, recordings=None) -> tuple[list[Path], list[str]]:
         """Parse cache misses concurrently and preserve selection order."""
         stored_by_index: dict[int, Path] = {}
         failed_indexes: set[int] = set()
@@ -253,10 +342,10 @@ class RaidReportRunner:
                 raw_hash = fight_links.digest(log.path)
             except OSError:
                 logger.warning('Could not verify selected raw log before parsing')
-                return index, log, None
+                return index, log, None, None
             result = self.parse_log(log.path)
             if not isinstance(result, Path):
-                return index, log, None
+                return index, log, None, None
             try:
                 unchanged = fight_links.digest(log.path) == raw_hash
             except OSError:
@@ -268,13 +357,13 @@ class RaidReportRunner:
                     result.unlink(missing_ok=True)
                 except OSError:
                     logger.warning('Could not remove rejected EI claim')
-                return index, log, None
+                return index, log, None, None
             fight_links.bind_parsed(raw_hash, result)
             stored = self.cache.store(
                 log.path, result, self.ei_version,
                 self.settings_fingerprint,
             )
-            return index, log, stored
+            return index, log, stored, raw_hash
 
         worker_count = min(self.parse_concurrency, len(logs))
         with ThreadPoolExecutor(
@@ -288,7 +377,7 @@ class RaidReportRunner:
             completed = 0
             for future in as_completed(futures):
                 self._check_cancelled()
-                index, log, stored = future.result()
+                index, log, stored, raw_hash = future.result()
                 completed += 1
                 self._emit(
                     "parse", done_already + completed, total_selected,
@@ -299,6 +388,8 @@ class RaidReportRunner:
                     failed_indexes.add(index)
                 else:
                     stored_by_index[index] = stored
+                    if recordings is not None:
+                        recordings[stored.resolve()] = (log.path, raw_hash)
 
         stored_paths = [
             stored_by_index[index]
@@ -351,14 +442,17 @@ class RaidReportRunner:
         if progress is not None:
             self._progress = progress
         try:
-            return self._generate_inner(selected, report_name, work_dir)
+            root = self.output_dir if work_dir is None else Path(work_dir)
+            root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".sb-", dir=root,
+                                             ignore_cleanup_errors=True) as private:
+                return self._generate_inner(selected, report_name, Path(private))
         finally:
             if progress is not None:
                 self._progress = orig_progress
 
     def _generate_inner(self, selected: list[LogInfo],
-                        report_name: str | None = None,
-                        work_dir: Path | None = None) -> ReportResult:
+                        report_name: str | None, input_dir: Path) -> ReportResult:
         # Plan once per resolved raw, including misses that will parse in parallel.
         unique = {}
         for log in selected:
@@ -369,6 +463,14 @@ class RaidReportRunner:
                                      self.settings_fingerprint)
         self._emit("plan", len(hits), len(selected))
 
+        recordings = {}
+        if self.replay_details:
+            from core.fight_links import digest
+            for log, path in hits:
+                try:
+                    recordings[path.resolve()] = (log.path, digest(log.path))
+                except OSError:
+                    logger.debug('Replay supplement unavailable; using the cached fight')
         json_paths: list[Path] = [p for _, p in hits]
         total_selected = len(selected)
         failed_names: list[str] = []
@@ -379,6 +481,7 @@ class RaidReportRunner:
                 to_parse,
                 total_selected=total_selected,
                 done_already=done_already,
+                recordings=recordings if self.replay_details else None,
             )
             json_paths.extend(parsed_paths)
             failed_names.extend(parse_failures)
@@ -391,19 +494,13 @@ class RaidReportRunner:
 
         self._check_cancelled()
 
-        # Even a reused workspace must expose only this run's documents.
-        cleanup_temp = work_dir is None
-        root = self.output_dir if cleanup_temp else Path(work_dir)
-        root.mkdir(parents=True, exist_ok=True)
-        input_dir = Path(tempfile.mkdtemp(dir=str(root)))
-
         json_paths = list(dict.fromkeys(path.resolve() for path in json_paths))
         names_collide = len({p.name.casefold() for p in json_paths}) != len(json_paths)
         self._emit("collect", 0, len(json_paths))
-        preparation = _ReportPreparation()
+        preparation = _ReportPreparation(capture_fights=True)
         for index, jp in enumerate(json_paths, start=1):
             name = f"fight-{index}.json" if names_collide else jp.name
-            preparation.stage(jp, input_dir / name)
+            preparation.stage(jp, input_dir / name, raw=recordings.get(jp))
             self._emit("collect", index, len(json_paths))
 
         self._check_cancelled()
@@ -526,6 +623,7 @@ class RaidReportRunner:
                 enemy_role_evidence=enemy_role_evidence,
                 player_skill_evidence=player_skill_evidence,
                 fight_outcomes=fight_outcomes,
+                combat_frames=preparation.details,
             )
             self._emit("view", 1, 1, "Report views ready")
         except Exception as exc:
@@ -545,19 +643,10 @@ class RaidReportRunner:
         self._check_cancelled()
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        html_path = self.output_dir / f"{safe}.html"
-        shutil.copy2(standalone_html, html_path)
         summary = summarize_tiddlers(dragdrop_json)
-        json_path_out = self.output_dir / f"{safe}.json"
-        shutil.copy2(dragdrop_json, json_path_out)
-
+        html_path, json_path_out, html_digest, json_digest = _save_pair(
+            self.output_dir, safe, standalone_html, dragdrop_json)
         self._emit("bake", 1, 1)
-
-        if cleanup_temp:
-            try:
-                shutil.rmtree(input_dir, ignore_errors=True)
-            except Exception:
-                pass
 
         return ReportResult(
             name=name,
@@ -567,34 +656,36 @@ class RaidReportRunner:
             span=summary["span"],
             failed_count=len(failed_names),
             failed_names=tuple(failed_names),
+            fight_times=tuple(preparation.fight_times),
+            html_digest=html_digest, json_digest=json_digest,
         )
 
 
 _FIGHT_TIME_RE = re.compile(
-    r"(?P<date>\d{4}-\d{2}-\d{2})\s+-\s+"
-    r"(?P<time>\d{2}:\d{2}:\d{2})"
+    r"(?P<date>\d{4}-\d{2}-\d{2})(?:\s+-\s+|[T ])"
+    r"(?P<time>\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)"
+    r"(?:\s*(?P<offset>Z|[+-]\d{2}(?::?\d{2})?))?(?=$|\s+-\s+)"
 )
 _DURATION_PART_RE = re.compile(
-    r"(?:(?P<hours>\d+)h\s*)?(?:(?P<minutes>\d+)m\s*)?"
-    r"(?:(?P<seconds>\d+)s)?"
+    r"(?:(?P<hours>\d{1,4})h\s*)?(?:(?P<minutes>\d{1,4})m\s*)?"
+    r"(?:(?P<seconds>\d{1,6})s\s*)?(?:\d{1,3}ms)?"
 )
 
 
 def _fight_datetime(label: str) -> datetime | None:
-    match = _FIGHT_TIME_RE.search(label or "")
+    match = _FIGHT_TIME_RE.match(str(label or "").strip())
     if not match:
         return None
     try:
-        return datetime.strptime(
-            f"{match.group('date')} {match.group('time')}",
-            "%Y-%m-%d %H:%M:%S",
+        return datetime.fromisoformat(
+            f"{match.group('date')}T{match.group('time')}{match.group('offset') or ''}"
         )
     except ValueError:
         return None
 
 
 def _duration_seconds(value: str | None) -> int:
-    match = _DURATION_PART_RE.search(value or "")
+    match = _DURATION_PART_RE.fullmatch(str(value or "").strip())
     if not match:
         return 0
     return (
@@ -615,20 +706,48 @@ def _short_duration(seconds: int) -> str:
     return f"{seconds}s"
 
 
-def _run_window(fights: list[dict]) -> tuple[str | None, str | None]:
-    timed = [
-        (stamp, fight)
-        for fight in fights
-        if (stamp := _fight_datetime(str(fight.get("time_label", ""))))
-        is not None
-    ]
-    if not timed:
+def _run_window(fights: list[dict], fight_times=()) -> tuple[str | None, str | None]:
+    # TopStats labels each Overview row with EI's *end* clock. Cache hits
+    # and new parses need not be in chronological order.
+    intervals = []
+    # The external combiner drops zone offsets. Recover them only by a
+    # unique match to the actual source end clock, never by row position.
+    by_end = {}
+    for first, last in fight_times:
+        stamp = _fight_datetime(last)
+        if stamp is not None:
+            key = stamp.replace(tzinfo=None, microsecond=0)
+            by_end[key] = None if key in by_end else (_fight_datetime(first), stamp)
+    for fight in fights:
+        end = _fight_datetime(str(fight.get("time_label", "")))
+        seconds = _duration_seconds(fight.get("duration"))
+        if end is None:
+            return None, None
+        if fight_times:
+            match = by_end.pop(end.replace(tzinfo=None, microsecond=0), None)
+            if not match or (end.tzinfo and end != match[1]):
+                return None, None
+            first, end = match
+            if (first and (first.tzinfo is None) == (end.tzinfo is None) and first < end
+                    and (not seconds or abs((end - first).total_seconds() - seconds) <= 2)):
+                intervals.append((first, end))
+                continue
+        if not seconds:
+            return None, None
+        try:
+            intervals.append((end - timedelta(seconds=seconds), end))
+        except OverflowError:
+            return None, None
+    if not intervals or by_end:
         return None, None
-    start = timed[0][0]
-    last_start, last_fight = timed[-1]
-    end = last_start + timedelta(
-        seconds=_duration_seconds(str(last_fight.get("duration", "")))
-    )
+    offsets = {stamp.utcoffset() for pair in intervals for stamp in pair}
+    if len(offsets) > 1 and None in offsets:
+        return None, None  # Never guess the missing zone of one fight.
+    start = min(first for first, _ in intervals)
+    end = max(last for _, last in intervals)
+    if len(offsets) > 1:
+        # A DST change can make even a correctly ordered local range run backwards.
+        start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
     start_clock = start.strftime("%I:%M %p").lstrip("0")
     end_clock = end.strftime("%I:%M %p").lstrip("0")
     if start.date() == end.date():
@@ -638,11 +757,13 @@ def _run_window(fights: list[dict]) -> tuple[str | None, str | None]:
             f"{start:%b} {start.day}, {start_clock}\u2013"
             f"{end:%b} {end.day}, {end_clock}"
         )
+    if start.utcoffset() == timedelta(0):
+        window += " UTC"
     return window, _short_duration(int((end - start).total_seconds()))
 
 
 def make_publish_embed(result: ReportResult) -> dict:
-    """Build a compact nightly overview; a bad stats file never blocks upload."""
+    """Build the session overview from the selected report, never a folder scan."""
     from core.night_model import build_night_model
 
     model: dict = {}
@@ -659,10 +780,10 @@ def make_publish_embed(result: ReportResult) -> dict:
     session = model.get("session") or {}
     totals = model.get("totals") or {}
     fights = model.get("fights") or []
-    fight_count = int(totals.get("fights") or result.fight_count)
+    fight_count = int(totals.get("fights") or len(fights) or result.fight_count)
 
     run_lines = [f"**{fight_count}** {'fight' if fight_count == 1 else 'fights'}"]
-    window, elapsed = _run_window(fights)
+    window, elapsed = _run_window(fights, getattr(result, 'fight_times', ()))
     if window:
         run_lines.append(window)
     if elapsed:
@@ -701,6 +822,6 @@ def make_publish_embed(result: ReportResult) -> dict:
         "title": f"\U0001f4ca {display_name}",
         "description": description,
         "fields": fields,
-        "footer": {"text": "Full Sparky \u2022 Simple \u2022 Classic report follows"},
+        "footer": {"text": "Sparky \u2022 Simple \u2022 Classic report attached"},
         "color": 0x5865F2,
     }

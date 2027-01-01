@@ -27,12 +27,16 @@ Not affiliated with ArenaNet. Barely affiliated with good taste.
 2. After the last fight, let processing and any commentary you want included finish. Then click **End Run**. Check **Post it to Discord when done** if you want to send the session report. It starts checked and remembers your choice. Clearing it does not undo earlier individual fight posts or log uploads.
 3. To build a report manually, open **Fight Summary** in the sidebar, select the fights, and build the report. From that page you can open the HTML locally or post it. A report can be built from the readable fights even if another selected log fails to parse.
 
-When posting the session report, SparkyBot sends the overview first and the HTML attachment second. Larger reports may arrive as a ZIP; extract the HTML before opening it. If you see only the overview, check for the attachment before assuming the report arrived.
+SparkyBot posts the overview and HTML file in **one Discord message**. You can edit the report name before posting without renaming the saved copy. If an upload times out, check the channel before trying again. SparkyBot does not automatically resend the file.
+
+Larger reports may arrive as a ZIP. Extract the HTML before opening it. If even the ZIP is too large, SparkyBot can omit map replay from the Discord copy and keep the timeline and statistics. The full report stays on your computer. You can turn this fallback off in **Settings → Fight Summary**.
 
 ## Reading the report
 
 One HTML file contains **Simple** for highlights, **Pro** for comparisons and drilldowns, and **Classic** for the original report layout. Simple and Pro embed their interface and report data for local viewing. Classic may fetch external assets. The native views offer Graphite, Midnight, Blackout, and Studio Light skins; the desktop app remembers its own theme separately.
 
+- **Fight replay:** Open a highlight under **Plays of the Session**, or choose a fight. Move the playhead or select an event to see the recorded positions, casts and damage around that moment. A map background appears only when the recording can be placed on it. For additional map positions, interrupt evidence and timing, turn on **Settings → Fight Summary → Extra replay detail from combat logs** and generate a new report. The bundled AxiLog parser reads the selected files locally. It does not replace Elite Insights or upload the files.
+- **Squad Synergy:** Compare recurring party lineups, even if their party numbers changed. **Similar matchups** compares fights from the same session. A difference between groups does not prove what caused it.
 - **Damage, healing, and support:** Compare totals and rates, including separate rankings for cleanses and boon strips. On smaller screens, open a row’s **Details** for secondary values. Healing and other sections depend on what the logs recorded.
 - **Enemy Intel:** Select an enemy color to compare profession composition in fights where that color appeared. Incoming skill pressure, boon strips received, and crowd control received describe **all opponents combined**, not the selected color. In a mixed-color fight, whole-fight totals are not one team’s contribution. Each enemy’s role (support or DPS) is estimated from the skills that enemy cast; when the evidence is weak, the report shows **Role not inferred**. Enemy subgroups are a display grouping, not recorded party membership.
 - **Player Compare:** Compare two squad entries with detailed log evidence or exported skill tables. Where available, compare damage, support, healing, observed weapons and consumables, skill shares, frequently used skills, and common consecutive casts. This is not a full rotation replay. A recorded trait trigger is evidence for that trait, not an inspection of the player’s full build.
@@ -43,11 +47,13 @@ One HTML file contains **Simple** for highlights, **Pro** for comparisons and dr
 
 ## Data and sharing
 
-Parsing and report generation run on your computer. SparkyBot caches parsed fight data locally by default. Shared reports can contain player names, account identifiers, combat statistics, and saved commentary.
+Parsing and report generation run on your computer. SparkyBot caches parsed fight data locally by default. Shared reports can contain player names, account identifiers, combat statistics, recorded positions and skill casts, and saved commentary.
 
 Discord and Twitch receive the posts you enable. Hosted fight links use the original-log upload described above. AI providers receive derived fight facts and prompt context; speech providers receive the commentary text to synthesize. Playing speech locally does not, by itself, mean it was synthesized locally. AI and speech can use compatible local endpoints. App updates and tool downloads contact GitHub.
 
 ## Help, source, and credits
+
+Thanks to darkharasho for [AxiLog](https://github.com/darkharasho/axilog) and the high-resolution AxiBridge map tiles. SparkyBot is an unofficial, non-commercial fan project. Guild Wars 2 artwork remains subject to the [replay map notices](THIRD_PARTY_LICENSES/Battlefields.md), not the application's MIT license.
 
 - [Online help pages](docs/help/README.md)
 - [Bugs and feature requests](https://github.com/SimpleHonors/SparkyBot/issues)

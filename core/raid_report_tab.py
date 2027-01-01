@@ -9,6 +9,7 @@ suppressed so the table stays flat and quiet like a native file list.
 import logging
 import threading
 import time
+from dataclasses import replace
 
 from typing import Optional
 
@@ -78,6 +79,7 @@ class RaidReportTab(QWidget):
             self._on_logs_discovered, Qt.ConnectionType.QueuedConnection)
 
         self._running = False
+        self._posting = False
         self._discovering = False
         self._scope = discovery_root() if discovery_root else None
         self._rows_scope = self._scope
@@ -251,9 +253,9 @@ class RaidReportTab(QWidget):
             "Leave blank for: Combined Fight Log Summary <date> (<n> fights)"
         )
         self.name_edit.setToolTip(
-            "A friendly title shown at the top of the finished summary, "
-            "for example \"Tuesday strike missions\". Leave it blank and "
-            "SparkyBot names it after the date and number of fights."
+            "Name the session report or leave this blank for the default. "
+            "You can edit it before posting to change the Discord title and "
+            "attachment name without renaming the saved report."
         )
         name_row.addWidget(self.name_edit)
         layout.addLayout(name_row)
@@ -622,6 +624,8 @@ class RaidReportTab(QWidget):
 
     @Slot()
     def _on_make_report(self):
+        if self._posting or self._running:
+            return
         selected = self.selected_logs()
         if not selected:
             self._set_status_normal(
@@ -724,9 +728,15 @@ class RaidReportTab(QWidget):
     @Slot()
     def _on_publish(self):
         result = self.last_result
-        if result is None:
+        if result is None or self._posting or self._running:
             return
 
+        # Snapshot the title on the GUI thread. Do not modify the saved pair.
+        name = self.name_edit.text().strip()
+        if name:
+            result = replace(result, name=name)
+        self._posting = True
+        self.big_btn.setEnabled(False)
         self.post_discord_btn.setEnabled(False)
         self.open_report_btn.setEnabled(False)
         self._show_details_btn.setVisible(False)
@@ -747,8 +757,10 @@ class RaidReportTab(QWidget):
 
     @Slot(bool, str)
     def _on_publish_done(self, success: bool, message: str):
-        self.post_discord_btn.setEnabled(True)
-        self.open_report_btn.setEnabled(True)
+        self._posting = False
+        self.big_btn.setEnabled(not self._running)
+        self.post_discord_btn.setEnabled(not self._running and self.last_result is not None)
+        self.open_report_btn.setEnabled(not self._running and self.last_result is not None)
         theme.set_state(self.status_label, "ok" if success else "error")
         self.status_label.setText(message)
 

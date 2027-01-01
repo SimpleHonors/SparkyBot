@@ -19,6 +19,7 @@ from typing import Any, Iterable
 
 from core.night_model import build_night_model
 from core.report_pack import is_packed, unpack_html
+from core.review_panel import SCRIPT as _REVIEW_SCRIPT
 
 
 REPORT_VIEWS = ("sparky", "simple", "classic")
@@ -37,8 +38,6 @@ _SELECTED_FIGHTS_RE = re.compile(r"\((\d+)\s+fights?\)", re.IGNORECASE)
 _PROFESSION_ICON_RE = re.compile(
     r'\{"title":"([^"<>]+)_icon_small\.png","text":"([A-Za-z0-9+/=]+)"'
 )
-
-
 def normalize_report_view(value: str | None) -> str:
     value = (value or "").strip().casefold()
     return value if value in REPORT_VIEWS else DEFAULT_REPORT_VIEW
@@ -68,7 +67,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   body { margin:0; height:100vh; overflow:hidden; display:flex;
          flex-direction:column; background:var(--bg); color:var(--text);
          font:14px/1.4 Inter,Segoe UI,system-ui,sans-serif; }
-  #viewer-bar { min-height:54px; display:flex; align-items:center; gap:8px;
+  #viewer-bar { min-height:54px; flex-shrink:0; display:flex; align-items:center; gap:8px;
                 padding:8px 14px; background:var(--bar);
                 border-bottom:1px solid var(--line);
                 z-index:2; }
@@ -84,6 +83,9 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   #theme-label { color:var(--muted); margin-left:auto; font-size:12px; }
   #viewer-meta { color:var(--muted); font-size:12px; }
   #report-frame { flex:1; width:100%; border:0; background:#fff; }
+  body.replay-open {height:100dvh}
+  body.replay-open #viewer-bar {display:none}
+  body.replay-open #report-frame {min-height:0;display:block}
   #opening { padding:48px 20px; text-align:center; color:var(--muted); }
   #opening.error { color:#ff9e9e; }
   @media (max-width:620px) {
@@ -108,7 +110,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     <option value="blackout" selected>Blackout</option>
     <option value="studio-light">Studio Light</option>
   </select>
-  <span id="viewer-meta">One file · same night · your choice</span>
+  <span id="viewer-meta">One file · your choice of view</span>
 </div>
 <div id="opening">Opening the report…</div>
 <iframe id="report-frame" title="Night report" hidden></iframe>
@@ -121,12 +123,15 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   var views = ["sparky", "simple", "classic"];
   var settings = JSON.parse(document.getElementById("viewer-settings").textContent);
   var model = null;
+  var rankingMinMinutes = 0;
   var opening = document.getElementById("opening");
   var frame = document.getElementById("report-frame");
   var meta = document.getElementById("viewer-meta");
   var classicHtml = "";
   var docs = {};
   var currentView = "";
+  // Allow a local file link to open its first recorded highlight directly.
+  var openReplay = typeof location !== "undefined" && new URLSearchParams(location.hash.slice(1)).get("replay") === "first";
   var themes = ["graphite", "midnight", "blackout", "studio-light"];
   var currentTheme = "blackout";
 
@@ -737,7 +742,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     return {kind:kind,icon:'<svg class="metric-cue-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="'+paths[kind]+'"/></svg>'};
   }
   function metricGrid(group) {
-    if(group === 'utility') return supportOverviewView();
+    if(group === 'utility') return pressureNote() + supportOverviewView();
     var compactLabels={"Damage to Enemy Players":["Damage","DPS"],"Power Damage":["Power","Power DPS"],"Condition Damage":["Condition","Condi DPS"],"Down-Contribution Damage":["Down contrib.","Down dmg/sec"],"Healing":["Healing","HPS"],"Downed-Ally Healing":["Downed healing","Downed HPS"],"Condition Cleanses":["Cleanses","Cleanses/min"],"Boons Removed":["Strips","Strips/min"],"Boon Duration Removed (seconds)":["Duration removed (s)","Removed seconds/min"],"Boons Removed from Downed Enemies":["Downed strips","Downed strips/min"],"Downed-Enemy Boon Duration Removed (seconds)":["Downed duration (s)","Downed seconds/min"],"Stability Generation":["Stability","Stab/min"],"Resurrects":["Resurrects","Res/min"],"Outgoing Crowd Control":["Crowd control","CC/min"]};
     var boards=curatedBoards(group).filter(function(board){return (board.rows || []).some(function(row){return finiteMetric(row.total) != null || finiteMetric(row.rate) != null;});}),players=new Map();
     boards.forEach(function(board,index){(board.rows || []).forEach(function(row){
@@ -762,7 +767,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         return '<th scope="col" class="pair-'+kind+' metric-cue-'+cue.kind+'" aria-sort="'+(selected?'descending':'none')+'"><button type="button"'+(selected?' data-sort-direction="descending"':'')+' data-sort-key="m'+index+'-'+kind+'" data-detail-label="'+esc((compactLabels[label] || compactLabels[board.stat] || [label,rateLabel])[kind==='total'?0:1])+'" aria-label="'+esc(kind==='total'?label+' · Total':rateLabel)+'" title="'+esc(kind==='total'?label+' · Total':rateLabel)+'"><span class="metric-cue-label">'+(kind==='total'?cue.icon:'')+esc(name)+'</span></button></th>';
       }).join('');
     }).join("");
-    return "<article class=\"board metric-grid-board\"><h3>"+esc(title)+"</h3>"+"<div class=\"metric-grid-scroll\" tabindex=\"0\" role=\"region\" aria-label=\""+esc(title)+" sortable table\"><table class=\"metric-grid metric-grid-compact\" data-metric-grid=\""+group+"\" data-initial-limit=\"5\" style=\"--grid-min-width:"+Math.max(925,315+boards.length*122)+"px\">"+columns+"<thead><tr><th scope=\"col\">Player</th>"+heads+"<th scope=\"col\"><button type=\"button\" data-sort-key=\"participation\" title=\"Fight time\">Time</button></th></tr></thead><tbody>"+
+    return "<article class=\"board metric-grid-board\"><h3>"+esc(title)+"</h3>"+(group==='healing' ? pressureNote() : "")+"<div class=\"metric-grid-scroll\" tabindex=\"0\" role=\"region\" aria-label=\""+esc(title)+" sortable table\"><table class=\"metric-grid metric-grid-compact\" data-metric-grid=\""+group+"\" data-initial-limit=\"5\" style=\"--grid-min-width:"+Math.max(925,315+boards.length*122)+"px\">"+columns+"<thead><tr><th scope=\"col\">Player</th>"+heads+"<th scope=\"col\"><button type=\"button\" data-sort-key=\"participation\" title=\"Time this player was in fights\">Time in fights</button></th></tr></thead><tbody>"+
       rows.map(function(item,index){var attrs="",cells=boards.map(function(board,i){var row=item.values[i] || {},total=finiteMetric(row.total),rate=finiteMetric(row.rate);
         attrs+=" data-m"+i+"-total=\""+(total == null ? "" : total)+"\" data-m"+i+"-rate=\""+(rate == null ? "" : rate)+"\"";
         var label=board.metric && board.metric.rate_label || "Rate",tip=(board.stat || "Metric")+" total: "+(total == null ? "unavailable" : fmt(total))+"; "+label+": "+(rate == null ? "unavailable" : fmt(rate));
@@ -773,13 +778,14 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       }).join("");
       var times=item.values.map(function(row){return finiteMetric(row.participation_time);}).filter(function(v){return v != null;});
       var seconds=times.length ? Math.max.apply(null,times) : null, varied=times.some(function(t){return t !== seconds;});
-      return "<tr"+attrs+" data-participation=\""+(seconds == null ? "" : seconds)+"\""+(index>=5 ? " class=\"board-extra\" hidden" : "")+"><th scope=\"row\">"+tablePlayer(item.row)+"</th>"+cells+"<td class=\"number\" title=\"Fight time\">"+(seconds == null ? "—" : humanDuration(seconds))+"</td></tr>";
+      return "<tr"+attrs+" data-participation=\""+(seconds == null ? "" : seconds)+"\""+(index>=5 ? " class=\"board-extra\" hidden" : "")+"><th scope=\"row\"><button type=\"button\" class=\"grid-player-drill\""+drillAttrs("session-player",item.row.name || "Player",boards.map(function(board,i){var row=item.values[i] || {},rate=finiteMetric(row.rate),total=finiteMetric(row.total);return (board.metric && board.metric.rate_label || board.stat)+" "+(rate == null ? "—" : fmt(rate))+(total == null ? "" : " · Total "+fmt(total));}).join("; "),"Selected night")+">"+tablePlayer(item.row)+"</button></th>"+cells+"<td class=\"number\" title=\"Fight time\">"+(seconds == null ? "—" : humanDuration(seconds))+"</td></tr>";
       }).join("")+"</tbody></table></div>"+(rows.length>5 ? "<footer class=\"board-actions\"><button type=\"button\" data-expand-board aria-expanded=\"false\">Expand all "+rows.length+"</button></footer>" : "")+"</article>";
   }
   var refreshCss = ".metric-grid-scroll{overflow:auto;max-width:100%}.metric-grid{min-width:900px;table-layout:auto}.metric-grid th{white-space:normal;text-transform:none;min-width:110px}.metric-grid th:first-child{min-width:170px;position:sticky;left:0;background:var(--panel);z-index:1}.metric-grid th small{display:block;color:var(--muted);font-weight:400}.metric-grid td b{font-weight:600}.metric-grid td small{color:var(--muted)}.metric-grid button{min-height:28px}.metric-grid th[aria-sort] button:after{content:none}.metric-grid button[data-sort-direction=ascending]:after{content:' ↑'}.metric-grid button[data-sort-direction=descending]:after{content:' ↓'}.metric-grid-board{margin:20px 0}.secondary-support{margin:24px 0}.secondary-support summary{cursor:pointer;padding:14px;color:var(--muted)}";
   refreshCss += ".boon-generation,.boon-uptimes{margin:26px 0}.boon-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px}.boon-card,.generation-card{padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--panel);margin:12px 0}.boon-card .chart-title,.generation-card .chart-title{display:flex;flex-direction:column;gap:4px;margin-bottom:14px}.chart-title span,.boon-stat-row small{color:var(--muted);font-size:12px}.boon-stat-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(140px,2fr);align-items:center;gap:14px;padding:10px 0}.boon-stat-row small{display:block}.sparky-boon-bar{position:relative;display:flex;align-items:center;gap:12px;min-height:30px;font-variant-numeric:tabular-nums}.sparky-boon-bar>b{font-size:12px;min-width:70px;text-align:right}.boon-track{flex:1;display:block;height:14px;border-radius:3px;background:var(--panel-2);overflow:hidden}.boon-track i{height:100%;display:block;background:var(--boon-color);border-radius:3px}.chart-tooltip{display:none;position:absolute;z-index:20;bottom:100%;right:0;max-width:440px;padding:10px;background:var(--surface);color:var(--text);border:1px solid var(--line);box-shadow:0 4px 18px #0004;font-size:12px;white-space:normal}.sparky-boon-bar:hover .chart-tooltip,.sparky-boon-bar:focus .chart-tooltip{display:block}@media(max-width:620px){.boon-stat-row{grid-template-columns:1fr;gap:4px}.generation-card .sparky-boon-bar>b{min-width:130px}}";
   refreshCss += ".bubble-card{padding:20px;margin:20px 0;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.bubble-card h3{margin:0}.bubble-card p{color:var(--muted);font-size:12px}.bubble-scroll{overflow:auto}.bubble-scroll svg{display:block;width:100%;min-width:560px;max-height:480px}.bubble-scroll text{fill:var(--muted);font:12px Segoe UI,sans-serif}.bubble-gridline{stroke:var(--line);stroke-width:1;fill:none}.bubble-scroll circle{stroke:var(--point-color);stroke-width:1.5;fill-opacity:1;cursor:pointer}.bubble-scroll circle:hover,.bubble-scroll circle:focus{stroke:var(--text);stroke-width:3;fill-opacity:1}.bubble-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}.bubble-legend span:before{content:'';display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:50%;background:var(--point-color)}";
   refreshCss += ".multiboon-chart{margin:24px 0}.multiboon-chart p{font-size:12px;color:var(--muted)}.multiboon-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;margin:16px 0}.multiboon-legend span{display:flex;align-items:center;gap:5px}.multiboon-legend i{width:10px;height:10px;border-radius:2px}.multiboon-row{display:grid;grid-template-columns:minmax(110px,190px) minmax(80px,1fr) 60px;gap:10px;align-items:center;margin:9px 0;font-size:12px}.multiboon-name small{display:block;color:var(--muted)}.multiboon-bar{position:relative;min-width:0;padding:6px 0;outline-offset:3px}.multiboon-track{display:flex;width:100%;height:18px;background:var(--panel-2);border-radius:3px;overflow:hidden}.multiboon-track i{height:100%;flex-shrink:0}.multiboon-bar .chart-tooltip{display:none;position:absolute;left:0;bottom:100%;z-index:20;white-space:pre-line;max-width:min(440px,70vw);width:max-content;padding:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:7px;box-shadow:0 6px 24px #0005;pointer-events:none}.multiboon-bar:hover .chart-tooltip,.multiboon-bar:focus .chart-tooltip{display:block}.multiboon-row:first-child .chart-tooltip{bottom:auto;top:100%}@media(max-width:600px){.multiboon-row{grid-template-columns:110px minmax(60px,1fr) 42px;gap:5px}.multiboon-chart{padding:10px}}";
+  refreshCss += ".boon-chips{gap:8px;margin:14px 0}.boon-chip{display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2);color:var(--text);font:500 12px/1.2 Inter,Segoe UI,system-ui,sans-serif;cursor:pointer}.boon-chip .boon-chip-dot{flex:0 0 10px;width:10px;height:10px;border-radius:2px}.boon-chip:hover{border-color:var(--muted)}.boon-chip[aria-pressed=true]{background:var(--panel);border-color:var(--boon-chip-color,var(--text));box-shadow:inset 0 0 0 1px var(--boon-chip-color,transparent)}.boon-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.multiboon-row[hidden]{display:none!important}.multiboon-explainer{margin:4px 0 10px;max-width:760px}.multiboon-head{display:grid;grid-template-columns:270px minmax(200px,1fr) 60px;gap:10px;align-items:end;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:6px}.multiboon-head button{font:inherit;font-weight:650;color:var(--text);background:none;border:0;padding:4px 0;cursor:pointer;text-align:left}.multiboon-head button[data-boon-sort=value]{text-align:right;white-space:nowrap}.multiboon-head button:focus-visible{outline:2px solid var(--accent)}@media(max-width:600px){.multiboon-head{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) 64px;gap:6px}}.multiboon-track i[hidden]{display:none!important}@media(max-width:600px){.boon-chips{gap:6px}.boon-chip{min-height:34px;padding:6px 11px;font-size:11px}}";
   refreshCss += ".metric-grid-compact{min-width:760px}.metric-grid-compact th{white-space:nowrap;min-width:90px}.metric-grid-compact td{font-size:14px}.metric-mode{display:flex;justify-content:flex-end;gap:0;margin:10px 0}.metric-mode button{padding:6px 15px;border:1px solid var(--line);background:var(--panel);color:var(--muted);cursor:pointer}.metric-mode button:first-child{border-radius:6px 0 0 6px}.metric-mode button:last-child{border-radius:0 6px 6px 0}.metric-mode button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.comparison-head,.bubble-comparison-row{display:grid;grid-template-columns:minmax(180px,1.1fr) minmax(160px,1fr) minmax(160px,1fr) 150px;gap:24px;align-items:center}.comparison-head{padding:12px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}.comparison-head small{display:block;font-size:11px;color:var(--faint);margin-top:5px}.bubble-comparison-row{position:relative;width:100%;border:0;border-bottom:1px solid var(--line-soft);background:transparent;color:var(--text);font:inherit;text-align:left;padding:12px;cursor:pointer}.bubble-comparison-row:hover,.bubble-comparison-row:focus{background:var(--panel-2)}.bubble-identity .profession-glyph{flex:0 0 26px;width:26px;height:26px;margin:0}.bubble-identity{display:flex;gap:10px;align-items:center;min-width:0}.bubble-player-name{display:block;font-size:13px;overflow-wrap:anywhere}.bubble-identity small{display:block;font-size:11px;color:var(--muted)}.comparison-value{display:flex;align-items:center;gap:10px}.comparison-value b{min-width:58px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}.comparison-track{display:block;flex:1;height:8px;background:var(--panel-2);border-radius:2px}.comparison-track i{height:100%;display:block;background:var(--point-color);border-radius:2px}.comparison-size{display:flex;align-items:center;gap:10px;font-size:12px;font-variant-numeric:tabular-nums}.comparison-size svg{width:32px;height:32px;flex:0 0 32px}.bubble-comparison-row:hover .chart-tooltip,.bubble-comparison-row:focus .chart-tooltip{display:block;pointer-events:none}.bubble-zero{margin:16px 0;padding:12px;border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:12px}.bubble-zero summary{cursor:pointer}.bubble-zero ul{columns:2;padding-left:18px}.bubble-zero li{padding:5px 0}.comparison-scroll{overflow:visible}.comparison-rows{max-height:570px;overflow-y:auto;scrollbar-gutter:stable}.comparison-head{scrollbar-gutter:stable;overflow-y:auto}@media(max-width:760px){.bubble-card{padding:14px}.comparison-head{display:none}.comparison-rows{max-height:none;overflow:visible}.bubble-comparison-row{grid-template-columns:1fr 1fr;gap:10px 16px;padding:14px 0}.bubble-identity{grid-column:1/-1}.comparison-value{display:grid;grid-template-columns:1fr auto;gap:5px}.comparison-value:before{content:attr(data-label);grid-column:1/-1;color:var(--muted);font-size:11px}.comparison-value b{display:block;grid-column:1/-1;text-align:left;font-size:14px}.comparison-track{grid-column:1/-1;width:100%}.comparison-size{grid-column:1/-1}.comparison-size:after{content:attr(data-label);color:var(--muted);font-size:11px}.bubble-zero ul{columns:1}}";
   refreshCss += ".bubble-name-key{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:5px;margin:12px 0}.bubble-name-key button{font:inherit;font-size:12px;text-align:left;padding:6px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--text);cursor:pointer}.bubble-name-key button{display:flex;align-items:center;gap:6px}.bubble-name-key button:before,.bubble-identity:before{content:'';display:block;flex:0 0 9px;width:9px;height:9px;border-radius:50%;background:var(--point-color)}.bubble-name-key .profession-glyph{flex:0 0 24px;width:24px;height:24px;margin:0}.bubble-name-key small{display:block;color:var(--muted)}.bubble-number{font-size:10px!important;pointer-events:none}.bubble-scatter.has-highlight circle:not(.point-highlight){opacity:.12}.bubble-scatter circle.point-highlight{stroke:var(--text);stroke-width:4;fill-opacity:1}.bubble-companion summary{cursor:pointer;padding:10px}";
   refreshCss += "table th.number,table th.numeric-header,table th.number button,table th.numeric-header button,.metric-grid thead th:not(:first-child),.metric-grid thead th:not(:first-child) button{text-align:right}.metric-grid thead th:first-child,.metric-grid tbody th{text-align:left}.metric-grid{table-layout:fixed;width:100%}.metric-grid thead button{display:block;width:100%;padding-left:0;padding-right:0;position:relative;white-space:normal}.metric-grid thead button:after{position:absolute;right:-12px}.damage-composition-row strong{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:right}@media(max-width:620px){.damage-composition-row{grid-template-columns:minmax(0,1fr) 78px!important;gap:8px}.damage-composition-row .damage-player{grid-column:1/-1}.damage-composition-row .damage-player>span:last-child{flex:1}.damage-composition-row strong{font-size:11px}}";
@@ -826,7 +832,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open report</a></li>';
     }).join('')+'</ul></section>';
   }
-  refreshCss += '.fight-links{margin:14px 0 20px}.fight-links h3{font-size:14px;margin:0 0 8px}.fight-links ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:4px 24px;padding:0;margin:0;list-style:none}.fight-links li{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;min-width:0;border-bottom:1px solid var(--line)}.fight-links a{display:inline-block;padding:9px 0;white-space:nowrap}.fight-links .muted{color:var(--muted);padding:9px 0}';
+  refreshCss += '.fight-links{margin:10px 0 16px}.fight-links h3{font-size:13px;margin:0 0 6px}.fight-links ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:3px 20px;padding:0;margin:0;list-style:none}.fight-links li{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;min-width:0;padding:3px 0;border-bottom:1px solid var(--line)}.fight-links a{display:inline-block;padding:2px 0;white-space:nowrap}.fight-links .muted{color:var(--muted);padding:2px 0}';
   function fightOutcomesData() {
     var fo=model.fight_outcomes;
     return fo && typeof fo==='object' && (fo.fights||[]).length ? fo : null;
@@ -910,15 +916,18 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     }
     return out+'</section>';
   }
-  refreshCss += '.fight-outcomes{margin:16px 0;padding:20px;background:var(--surface);border:1px solid var(--line);border-radius:12px}.fight-outcomes h2{margin-top:0}.fight-outcomes h3{margin:18px 0 8px}.fo-scroll{max-width:100%;overflow-x:auto}.fo-table{width:100%;border-collapse:collapse;font-size:14px}.fo-table th,.fo-table td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;background:var(--panel);color:var(--text)}.fo-table th{text-transform:none;letter-spacing:normal;white-space:normal}.fo-table thead th{font-size:12px;color:var(--muted);vertical-align:bottom;min-width:72px}.fo-table tbody th{font-size:14px;font-weight:500}.fo-table td.number{text-align:right;font-variant-numeric:tabular-nums}.fo-table .fo-good{font-weight:650}.fo-table .fo-bad{font-style:italic}.fo-note{color:var(--muted);font-size:13px;margin:8px 0}';
+  function pressureNote() {
+    return fightOutcomesData() ? '<p class="fo-pressure">Higher numbers usually mean the squad was under more pressure, not that it played better.</p>' : '';
+  }
+  refreshCss += '.fight-outcomes{margin:16px 0;padding:20px;background:var(--surface);border:1px solid var(--line);border-radius:12px}.fight-outcomes h2{margin-top:0}.fight-outcomes h3{margin:18px 0 8px}.fo-scroll{max-width:100%;overflow-x:auto}.fo-table{width:100%;border-collapse:collapse;font-size:14px}.fo-table th,.fo-table td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;background:var(--panel);color:var(--text)}.fo-table th{text-transform:none;letter-spacing:normal;white-space:normal}.fo-table thead th{font-size:12px;color:var(--muted);vertical-align:bottom;min-width:72px}.fo-table tbody th{font-size:14px;font-weight:500}.fo-table td.number{text-align:right;font-variant-numeric:tabular-nums}.fo-table .fo-good{font-weight:650}.fo-table .fo-bad{font-style:italic}.fo-note,.fo-pressure{color:var(--muted);font-size:13px;margin:8px 0}';
   refreshCss += '.fight-outcomes .fo-assessment{font-size:15px;line-height:1.6;margin:12px 0 16px}.fo-comparisons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}.fo-comparison{min-width:0;padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.fight-outcomes .fo-comparison h3{font-size:15px;line-height:1.35;min-height:2.7em;margin:0 0 6px}.fo-unit{color:var(--muted);font-size:12px;min-height:2.9em;margin:0 0 12px}.fo-pair-row{margin-top:12px}.fo-pair-label{display:flex;justify-content:space-between;gap:8px;margin-bottom:5px;font-size:14px}.fo-pair-label b{font-variant-numeric:tabular-nums;white-space:nowrap}.fo-track{height:9px;position:relative;background:var(--panel-2);border-radius:2px}.fo-fill{display:block;height:100%;background:var(--accent);border-radius:2px}.fo-pair-row[data-fo-group=losses] .fo-fill{background:var(--muted)}.fo-reference{position:absolute;top:-3px;bottom:-3px;border-left:2px dashed var(--text);transform:translateX(-1px)}.fo-scale{display:flex;justify-content:space-between;margin-top:6px;color:var(--muted);font-size:11px}.fo-chart-note{margin:10px 0 0;font-size:12px;color:var(--muted)}.fight-outcomes>details{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}.fight-outcomes>details>summary{cursor:pointer;min-height:32px;padding:5px 0;font-size:14px}.fight-outcomes summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.fight-outcomes .fo-table small{display:block;font-weight:400;font-size:12px;color:var(--muted);margin-top:4px;line-height:1.45}.fight-outcomes [data-fo-measures] th:first-child{width:62%}.fo-history ul{padding-left:20px}.fo-history li{margin:10px 0}.fo-fight-details .fo-table{min-width:1080px}.fo-fight-details .fo-scroll{margin-bottom:12px}@media(max-width:800px){.fo-comparisons{grid-template-columns:1fr}.fight-outcomes .fo-comparison h3,.fo-unit{min-height:0}}@media(max-width:520px){.fight-outcomes{padding:14px}.fo-comparison{padding:14px}.fight-outcomes .fo-table th,.fight-outcomes .fo-table td{padding:8px 5px}.fight-outcomes [data-fo-measures] th:first-child{width:58%}.fight-outcomes .fo-table tbody th{font-size:13px}}';
-
+  __REVIEW_PANEL__
   function renderSimple() {
     var barrier=healMetric("Barrier","barrier","barrierps","Barrier / sec");
     var body = "<div class=\"simple-briefing\">" +
       reportHeading("Nightly briefing · essential results") +
       "" +
-      totalsCards(true) + fightLinks() + fightOutcomesSection(false) +
+      totalsCards(true) + fightLinks() + srReview() + fightOutcomesSection(false) +
       "<section class=\"boards\">" + ["damage","healing","utility"].map(function(group){return metricGrid(group);}).join("") + "</section>" +
       boonGenerationCharts(true) +
       (barrier ? "<details class=\"secondary-support\" open><summary>Barrier</summary>" + boardCard(barrier,10) + "</details>" : "") +
@@ -1203,7 +1212,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         return "<button type=\"button\" class=\"rate-ranking-row\"" + drillAttrs("session-player",
           row.name || board.stat, rateLabel + " " + fmt(value) +
           (row.total != null ? " · Total " + fmt(row.total) : ""),
-          "Selected night · " + (board.source_tiddler || board.stat)) +
+          "Selected session · " + (board.source_tiddler || board.stat)) +
           " style=\"--comparison-color:"+professionColor(row.profession)+"\"><span class=\"rate-ranking-rank\">"+(index+1)+"</span>" + playerBarLabel(row) + "<b>" + fmt(value) + "</b><i class=\"rate-ranking-track\"><em style=\"width:" +
           width + "%\"></em></i></button>";
       }).join("") + "</article></div>";
@@ -1211,12 +1220,23 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   refreshCss += '.rate-ranking-card{padding:0!important;overflow:hidden}.rate-ranking-card h3{margin:0;padding:14px 16px;border-bottom:1px solid var(--line)}.rate-ranking-head{display:flex;justify-content:space-between;gap:12px;padding:8px 16px 8px 48px;color:var(--muted);font-size:12px}.rate-ranking-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;padding:10px 16px;border:0;border-top:1px solid var(--line-soft);background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}.rate-ranking-row:hover,.rate-ranking-row:focus-visible{background:var(--panel-2)}.rate-ranking-rank{color:var(--muted);font-size:12px}.rate-ranking-row>b{font-size:14px;font-variant-numeric:tabular-nums;text-align:right}.rate-ranking-row .player-bar-label{min-width:0}.rate-ranking-track{grid-column:1/-1;display:block;height:8px;background:var(--panel-2);border-radius:3px;overflow:hidden}.rate-ranking-track em{display:block;height:100%;background:var(--accent);border-radius:3px}.rate-ranking-row .table-player,.rate-ranking-row .table-player b{white-space:normal;overflow-wrap:anywhere}.rate-ranking-row .table-player>span{flex-shrink:0}@media(max-width:620px){.rate-ranking-row{padding:10px 12px;gap:7px;grid-template-columns:20px minmax(0,1fr) auto}.rate-ranking-head{padding-left:39px;padding-right:12px}}';
   function metricBoardView(board, tone, includeTable) {
     if (!board) return "";
-    return metricBoardBars(board,tone) + (includeTable === false ? "" :
-      "<div class=\"boards\">" + boardCard(board,100) + "</div>");
+    return includeTable === false ? metricBoardBars(board,tone) :
+      "<div class=\"boards\">" + boardCard(board,100) + "</div>";
+  }
+  refreshCss += '.metric-grid tbody th .grid-player-drill{all:unset;display:block;cursor:pointer;max-width:100%;text-align:left}.metric-grid tbody th .grid-player-drill:hover b{text-decoration:underline}.metric-grid tbody th .grid-player-drill:focus-visible{outline:2px solid var(--accent);outline-offset:2px}';
+  refreshCss += '.ranking-participation-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 16px;font-size:14px}.ranking-participation-controls select{max-width:100%;font:inherit;background:var(--panel);color:var(--text);border:1px solid var(--line);padding:6px}.ranking-participation-controls span{color:var(--muted);font-size:12px}.multiboon-row{min-width:0}.multiboon-name{min-width:0;overflow-wrap:anywhere}.multiboon-bar,.multiboon-track{min-width:0;max-width:100%}@media(max-width:600px){.multiboon-row{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) 64px!important;gap:6px!important}.multiboon-name .table-player,.multiboon-name .table-player b{white-space:normal;overflow-wrap:anywhere}.conversion-metrics .table-wrap{overflow-x:auto}}';
+  function conversionMetricsView() {
+    var source=tableBySource('Offensive-Summary');
+    if(!source)return '';
+    var fields=[['downcontributionpct','Down contribution %','Down contribution share reported by Elite Insights'],['againstdowneddamage','Damage to downed','Damage this player dealt to enemies already downed'],['blocked','Blocked','This player’s attacks that enemies blocked'],['evaded','Evaded','This player’s attacks that enemies evaded'],['invulned','Hit invulnerable','This player’s attacks that hit an invulnerable enemy'],['missed','Missed','This player’s attacks that missed']];
+    var rows=(source.rows||[]).filter(function(row){return fields.some(function(f){return finiteMetric((row.metrics||{})[f[0]])!=null;});});
+    rows.sort(function(a,b){return compareMetricValues((a.metrics||{}).downcontributionpct,(b.metrics||{}).downcontributionpct,'descending');});
+    if(!rows.length)return '';
+    return '<article class="board conversion-metrics"><h3>Down pressure and attack outcomes</h3><div class="table-wrap"><table data-initial-limit="5"><thead><tr><th>Player</th>'+fields.map(function(f){return '<th><button type="button" data-sort-key="'+f[0]+'" title="'+esc(f[2])+'">'+f[1]+'</button></th>';}).join('')+'</tr></thead><tbody>'+rows.map(function(row,index){var m=row.metrics||{};function raw(k){var v=finiteMetric(m[k]);return v==null?'':v;}return '<tr'+(index>=5?' hidden':'')+fields.map(function(f){return ' data-'+f[0]+'="'+raw(f[0])+'"';}).join('')+'><th>'+tablePlayer(row)+'</th>'+fields.map(function(f){var v=finiteMetric(m[f[0]]);return '<td class="number">'+(v==null?'—':fmt(v)+(f[0]==='downcontributionpct'?'%':''))+'</td>';}).join('')+'</tr>';}).join('')+'</tbody></table></div>'+(rows.length>5?'<footer class="board-actions"><button type="button" data-expand-board aria-expanded="false">Expand all '+rows.length+'</button></footer>':'')+'</article>';
   }
   function powerDamageView() {
     var board=derivedDamageBoard("Power Damage","targetpower","targetpowerps","Power DPS");
-    return metricBoardView(board,"power",true) + highScoreGridExact(["Highest 1s Burst Damage"]);
+    return metricBoardView(board,"power",true) + conversionMetricsView() + highScoreGridExact(["Highest 1s Burst Damage"]);
   }
   function conditionDamageView() {
     var board=derivedDamageBoard("Condition Damage","targetcondition","targetconditionps","Condition DPS");
@@ -1282,7 +1302,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         conditionShare=item.total ? item.condition/item.total*100 : 0;
         return "<button type=\"button\" class=\"damage-composition-row\"" + drillAttrs("session-player",row.name || "Player",
           "Total DPS " + fmt(item.total) + " · Power DPS " + fmt(item.power) + " · Condition DPS " + fmt(item.condition),
-          "Selected night · Damage to enemy players") + "><span class=\"damage-rank\">"+(index+1)+"</span><span class=\"damage-player\">" + tablePlayer(row) +
+          "Selected session · Damage to enemy players") + "><span class=\"damage-rank\">"+(index+1)+"</span><span class=\"damage-player\">" + tablePlayer(row) +
           "</span><span class=\"damage-total-track\"><i style=\"width:" + totalWidth.toFixed(1) + "%\"><em class=\"power\" style=\"width:" +
           Math.max(0,powerShare).toFixed(1) + "%\"></em><em class=\"condition\" style=\"width:" + Math.max(0,conditionShare).toFixed(1) +
           "%\"></em></i></span><strong>" + fmt(item.total) + " DPS</strong></button>";}).join("") + "</article>";
@@ -1320,28 +1340,32 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       }).join('')+'</tbody></table>'+(rows.length>5?'<footer class="board-actions"><button type="button" data-expand-board aria-expanded="false">Expand all '+rows.length+'</button></footer>':'')+'</article>';
     }).join('')+'</div>';
   }
-  refreshCss += '.support-rankings{grid-template-columns:minmax(0,1fr);width:100%}.support-ranking table th,.support-ranking table td{padding:6px 8px!important;text-align:right;min-width:0}.support-ranking table th:first-child{width:46%;text-align:left}.support-ranking tbody th{color:var(--text)}.support-ranking table th:last-child{width:18%}.support-ranking table button[data-sort-key]{font:inherit;min-height:28px;padding:2px 16px 2px 0}.support-ranking .support-ranking-track{margin-top:4px}.support-ranking tbody tr[hidden]{display:none!important}@media(max-width:600px){.support-ranking table th,.support-ranking table td{padding:6px 4px!important;font-size:12px}.support-ranking table th:first-child{width:43%}.support-ranking table th:last-child{width:21%}.support-ranking .table-player{gap:4px}.support-ranking .table-player b{font-size:13px}}';
+  refreshCss += '.support-rankings{grid-template-columns:minmax(0,1fr);width:100%}.support-ranking table th,.support-ranking table td{padding:6px 8px!important;text-align:right;min-width:0}.support-ranking table th:first-child{width:46%;text-align:left}.support-ranking table th:last-child{width:18%}.support-ranking table button[data-sort-key]{font:inherit;min-height:28px;padding:2px 16px 2px 0}.support-ranking .support-ranking-track{margin-top:4px}.support-ranking tbody tr[hidden]{display:none!important}@media(max-width:600px){.support-ranking table th,.support-ranking table td{padding:6px 4px!important;font-size:12px}.support-ranking table th:first-child{width:43%}.support-ranking table th:last-child{width:21%}.support-ranking .table-player{gap:4px}.support-ranking .table-player b{font-size:13px}}';
   function supportCharts() {
-    return [['Condition cleanses','condicleanse','Cleanses / min'],['Boon strips','boonstrips','Strips / min']].map(function(def){
+    return '<div class="support-rate-charts">'+[['Condition cleanses','condicleanse','Cleanses / min'],['Boon strips','boonstrips','Strips / min']].map(function(def){
       var rows=supportRows(def).filter(function(row){return finiteMetric(row.participation_time)>0 && finiteMetric(row.rate)!=null;});
       if(!rows.length)return '';
-      var maxX=Math.max.apply(null,rows.map(function(row){return row.participation_time/60;})),maxY=Math.max.apply(null,rows.map(function(row){return row.rate;}).concat([1]));
-      function detail(row){return row.name+' · '+row.profession+' · Participation time: '+fmt(row.participation_time/60)+' min · '+def[2]+': '+fmt(row.rate)+' · Total: '+fmt(row.total);}
-      var svg='<svg class="bubble-scatter" viewBox="0 0 900 480" role="group" aria-label="'+def[0]+' by participation time"><text x="75" y="22">'+def[2]+'</text><text x="455" y="468" text-anchor="middle">Participation time (min)</text>';
-      for(var tick=0;tick<=4;tick++){
-        var x=75+tick*190,y=410-tick*90;
-        svg+='<path class="bubble-gridline" d="M '+x+' 50 V 410 M 75 '+y+' H 835"/><text x="'+x+'" y="432" text-anchor="middle">'+fmt(maxX*tick/4)+'</text><text x="65" y="'+(y+4)+'" text-anchor="end">'+fmt(maxY*tick/4)+'</text>';
-      }
-      svg+=rows.map(function(row,index){var x=row.participation_time/60,cx=75+x/maxX*760,cy=410-row.rate/maxY*360;return '<g style="--point-color:'+professionColor(row.profession)+'" data-identity="'+esc(metricIdentity(row))+'" data-x="'+x+'" data-y="'+row.rate+'"><circle data-bubble data-point-index="'+index+'" data-point-name="'+esc(row.name)+'" tabindex="0" role="img" aria-label="'+esc(detail(row))+'" data-tooltip="'+esc(detail(row))+'" cx="'+cx+'" cy="'+cy+'" r="5" fill="var(--point-color)" stroke="var(--point-color)"/><text class="bubble-number" x="'+(cx+8)+'" y="'+(cy-8)+'">'+(index+1)+'</text></g>';}).join('')+'</svg>';
-      return '<article class="bubble-card bubble-comparison support-scatter" data-bubble-chart="'+def[1]+'"><h3>'+def[0]+'</h3><p class="bubble-size-key">Equal circles · no size encoding · Color: profession</p><div class="bubble-scroll">'+svg+'</div><details class="support-point-key"><summary>Players ('+rows.length+')</summary><div>'+rows.map(function(row,index){return '<button type="button" class="bubble-identity" style="--point-color:'+professionColor(row.profession)+'" data-highlight-point="'+index+'" data-tooltip="'+esc(detail(row))+'">'+(index+1)+'. '+tablePlayer(row)+'</button>';}).join('')+'</div></details></article>';
-    }).join('');
+      var maximum=Math.max.apply(null,rows.map(function(row){return row.rate;}).concat([1]));
+      var maxTime=Math.max.apply(null,rows.map(function(row){return row.participation_time;}));
+      var shortCount=rows.filter(function(row){return row.participation_time<maxTime*0.25;}).length;
+      return '<article class="board support-rate-chart" data-support-rate-chart="'+def[1]+'" data-part-time="included"><h3>'+def[0]+'</h3><div class="part-time-controls"><label class="part-time-toggle-label"><input type="checkbox" class="part-time-toggle" checked> Include part-time players</label><span class="part-time-count" data-part-time-count="'+shortCount+'">'+shortCount+' part-time players included</span></div>'+rows.map(function(row,index){
+        var part=row.participation_time<maxTime*0.25;
+        var details=def[2]+': '+fmt(row.rate)+' · Total: '+fmt(row.total)+' · Participation: '+humanDuration(row.participation_time);
+        return '<button type="button" class="support-rate-row'+(part?' part-time':'')+'" data-support-identity="'+esc(metricIdentity(row))+'" data-tooltip="'+esc(row.name+' · '+details)+'" data-rate="'+row.rate+'" data-total="'+row.total+'" data-participation="'+row.participation_time+'"'+drillAttrs('session-player',row.name,details,'Selected session · '+def[0])+'><span class="support-rate-label">'+tablePlayer(row)+'<strong>'+fmt(row.rate)+' /min</strong></span><span class="support-rate-track"><i style="width:'+Math.max(0,row.rate)/maximum*100+'%;background:'+professionColor(row.profession)+'"></i></span><span class="support-rate-context">'+compactMetric(row.total)+' total · '+humanDuration(row.participation_time)+'</span></button>';
+      }).join('')+'</article>';
+    }).join('')+'</div>';
   }
+  refreshCss += '.support-rate-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;width:100%}.support-rate-chart{min-width:0}.support-rate-row{display:block;width:100%;background:transparent;border:0;color:var(--text);padding:10px 0;text-align:left;font:inherit;cursor:pointer}.support-rate-label{display:flex;justify-content:space-between;align-items:center;gap:10px}.support-rate-label .table-player{min-width:0}.support-rate-label strong{white-space:nowrap}.support-rate-track{display:block;width:100%;height:9px;background:var(--border);border-radius:4px;margin:6px 0;overflow:hidden}.support-rate-track i{display:block;height:100%}.support-rate-context{font-size:13px;color:var(--muted)}.support-rate-chart[data-part-time="excluded"] .part-time{display:none}.support-rate-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}@media(max-width:760px){.support-rate-charts{grid-template-columns:minmax(0,1fr)}}';
   refreshCss += '.support-scatter{width:100%;box-sizing:border-box}.support-point-key summary{cursor:pointer;padding:8px}.support-point-key>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.support-point-key .bubble-identity{display:flex;align-items:center;gap:4px;padding:6px;background:var(--panel);color:var(--text);font:inherit;text-align:left;min-width:0}.support-point-key .table-player{white-space:normal}.support-point-key .table-player b{overflow-wrap:anywhere;white-space:normal}@media(max-width:600px){.support-point-key>div{grid-template-columns:minmax(0,1fr)}}';
+  // Part-time players stay in the DOM; the card's data-part-time attribute (driven by
+  // the "Include part-time players" checkbox) only toggles their visibility.
+  refreshCss += '.part-time-controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:2px 0 10px;font-size:13px}.part-time-toggle-label{display:inline-flex;align-items:center;gap:7px;cursor:pointer;color:var(--text);font-size:13px;font-weight:600}.part-time-toggle-label input{margin:0;width:15px;height:15px;accent-color:var(--accent)}.part-time-count{color:var(--muted);font-size:12px}.support-scatter[data-part-time="excluded"] g.part-time{display:none}.support-scatter[data-part-time="excluded"] .support-point-key button.part-time{display:none}';
+  refreshCss += '.support-ranking thead th{background:var(--table-head);padding:3px 8px!important}.support-ranking thead button[data-sort-key]{min-height:22px}.support-ranking tbody th,.support-ranking tbody .table-player b{color:var(--text)!important}.support-ranking table th,.support-ranking table td{font-size:14px!important}';
   function supportOverviewView() {
     return supportRankings() + supportCharts();
   }
   function cleansesView() {
-    return metricBoardView(supportMetric("Condition Cleanses","condicleanse","Cleanses / min"),"support",true);
+    return pressureNote() + metricBoardView(supportMetric("Condition Cleanses","condicleanse","Cleanses / min"),"support",true);
   }
   function stripsAndControlView() {
     return metricGrid("strips") || "";
@@ -1361,12 +1385,14 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     var boards=[healMetric("Healing","healing","healingps","Healing / sec"),
       healMetric("Barrier","barrier","barrierps","Barrier / sec"),
       healMetric("Downed-Ally Healing","downedhealing","downedhealingps","Downed Healing / sec")].filter(Boolean);
-    return metricGrid("healing") + (boards.length ? "<div class=\"curated-metric-stack\">" + boards.map(function(board){
-      return metricBoardBars(board,"heal");}).join("") + "</div>" :
-      "");
+    var source=tableBySource("Heal-Stats"), population=tableBySource("Damage");
+    var observed=(source && source.rows || []).filter(function(row){return finiteMetric(row.metrics && row.metrics.healing)!=null;}).length;
+    var total=(population && population.rows || []).length;
+    return metricGrid("healing") + (boards.length ? '<p class="healing-coverage">Healing: '+observed+(total?' of '+total:'')+' players measured.</p>' +
+      '<div class="curated-metric-stack">' + boards.map(function(board){return metricBoardBars(board,"heal");}).join("") + "</div>" : '');
   }
   function healingAndBarrierView() {
-    return metricBoardView(healMetric("Healing","healing","healingps","Healing / sec"),"heal",true) +
+    return pressureNote() + metricBoardView(healMetric("Healing","healing","healingps","Healing / sec"),"heal",true) +
       metricBoardView(healMetric("Barrier","barrier","barrierps","Barrier / sec"),"support",true);
   }
   function healingProfilesView() {
@@ -1471,32 +1497,22 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       .map(function(board){return metricBoardBars(board,tone);}).join("");
   }
   function boonEconomyContext() {
-    var uptime=(model.stat_tables || []).find(function(board){return board.source_key === "Uptimes" || board.stat === "Uptimes";});
-    var stability=(model.stat_tables || []).find(function(board){return board.stat === "Stability Generation";});
-    var support=(model.stat_tables || []).find(function(board){return board.stat === "Support - Summary";});
+    var uptime=tableBySource('Uptimes'), stability=tableBySource('Stability-Generation'), support=tableBySource('Support-Summary');
     var pressure=model.enemy_intel && model.enemy_intel.session_pressure || {};
-    if (!uptime && !stability && !support) return "";
-    function metricSum(board,key){return (board && board.rows || []).reduce(function(sum,row){return sum+(Number(row.metrics && row.metrics[key])||0);},0);}
-    function weightedUptime(key){var total=0,time=0;(uptime && uptime.rows || []).forEach(function(row){
-      var seconds=Number(row.participation_time || row.metrics && row.metrics.fighttime || 0), value=Number(row.metrics && row.metrics[key]);
-      if (seconds && Number.isFinite(value)){total += value*seconds;time += seconds;}});return time ? total/time : null;}
-    var stabilityTotal=(stability && stability.rows || []).reduce(function(sum,row){return sum+(Number(row.total)||0);},0);
-    var stabilityTime=(stability && stability.rows || []).reduce(function(sum,row){return sum+(Number(row.participation_time)||0);},0);
-    var outgoingRemoval=metricSum(support,"boonstrips");
-    var incoming=(pressure.incoming_strips || [])[0] || {}, incomingRemoval=Number(incoming.count || 0);
-    var combatSeconds=Number(pressure.damage_profile && pressure.damage_profile.combat_seconds || 0);
-    var uptimes=["stability","protection","aegis","resolution","resistance"].map(function(key){return {key:key,value:weightedUptime(key)};})
-      .filter(function(row){return row.value != null;});
-    return "<article class=\"boon-economy\"><div class=\"chart-title\"><b>Boon Economy</b><span>Generation · uptime · removal</span></div>" +
-      "<div class=\"economy-kpis\"><div><span>Stability generated</span><b>" + fmt(stabilityTotal) +
-      "</b><small>" + fmt(combatSeconds ? stabilityTotal/combatSeconds : (stabilityTime ? stabilityTotal/stabilityTime : 0)) + "/sec squad</small></div>" +
-      "<div><span>Boon removals by us</span><b>" + fmt(outgoingRemoval) + "</b><small>" +
-      fmt(combatSeconds ? outgoingRemoval*60/combatSeconds : 0) + "/min</small></div>" +
-      "<div><span>Boon removals received</span><b>" + fmt(incomingRemoval) + "</b><small>" +
-      fmt(Number(incoming.rate_per_combat_minute || (combatSeconds ? incomingRemoval*60/combatSeconds : 0))) + "/min</small></div></div>" +
-      "<div class=\"economy-uptimes\">" + uptimes.map(function(row){return "<span><b>" + esc(titleCase(row.key)) +
-        " " + fmt(row.value) + "%</b><small>weighted uptime</small></span>";}).join("") + "</div>" +
-      "</article>";
+    if(!uptime&&!stability&&!support)return '';
+    function sumMetric(key){var values=(support && support.rows || []).map(function(row){return finiteMetric((row.metrics||{})[key]);}).filter(function(v){return v!=null;});return values.length?values.reduce(function(a,b){return a+b;},0):null;}
+    function median(key){var values=(uptime && uptime.rows || []).map(function(row){return finiteMetric((row.metrics||{})[key]);}).filter(function(v){return v!=null;}).sort(function(a,b){return a-b;});var n=values.length;return n?{value:n%2?values[(n-1)/2]:(values[n/2-1]+values[n/2])/2,count:n}:null;}
+    var group=0,squad=0,providers=0;
+    (stability && stability.rows || []).forEach(function(row){var m=row.metrics||{},g=finiteMetric(m.groupgen),s=finiteMetric(m.squadgen);if(g!=null&&s>0&&g>=0&&g<=s){group+=g;squad+=s;providers++;}});
+    var outgoing=sumMetric('boonstrips'),paired=0,pairedRows=0;
+    (support && support.rows || []).forEach(function(row){var m=row.metrics||{},total=finiteMetric(m.boonstrips),downed=finiteMetric(m.boonstripsdowned);if(total!=null&&downed!=null&&total>=downed&&downed>=0){paired+=total-downed;pairedRows++;}});
+    var incoming=(pressure.incoming_strips||[])[0]||{},incomingCount=finiteMetric(incoming.count),incomingRate=finiteMetric(incoming.rate_per_combat_minute);
+    var cards=['stability','resistance'].map(function(key){var result=median(key);return result?'<div><span>Median received '+key+'</span><b>'+fmt(result.value)+'%</b><small>'+result.count+' observed rows</small></div>':'';}).join('');
+    if(squad>0)cards+='<div><span>Group share of non-self stability generation</span><b>'+fmt(group/squad*100)+'%</b><small>'+providers+' providers with paired fields</small></div>';
+    if(outgoing!=null)cards+='<div><span>Boon removals by us</span><b>'+fmt(outgoing)+'</b></div>';
+    if(pairedRows)cards+='<div><span>Boon strips on standing enemies</span><b>'+fmt(paired)+'</b><small>'+pairedRows+' players measured</small></div>';
+    if(incomingCount!=null)cards+='<div><span>Boon removals received</span><b>'+fmt(incomingCount)+'</b>'+(incomingRate!=null?'<small>'+fmt(incomingRate)+'/min · all opponents</small>':'')+'</div>';
+    return cards?'<article class="boon-economy"><div class="chart-title"><b>Boon service and removal</b></div><div class="economy-kpis">'+cards+'</div></article>':'';
   }
   function boonColor(key) {
     var colors={stability:"#e4b95b",might:"#ef816b",fury:"#d884bb",quickness:"#71c7d5",alacrity:"#9e9fea",protection:"#73a9e5",aegis:"#e1cc80",resolution:"#85c7b1",resistance:"#b5a4de",regeneration:"#79c78e",vigor:"#b1cc6d"};
@@ -1520,19 +1536,113 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       return {name:row.name || "Player",profession:row.profession || "Unknown",boons:boons,total:total};
     }).filter(function(row){return Object.keys(row.boons).length;}).sort(function(a,b){return b.total-a.total || a.name.localeCompare(b.name);});
     if (!rows.length) return unavailable;
-    var names=Object.keys(totals).sort(function(a,b){return totals[b]-totals[a] || a.localeCompare(b);});
-    var grand=names.reduce(function(sum,name){return sum+totals[name];},0);
-    var major=names.filter(function(name,index){return index<7 && (grand===0 || totals[name]/grand>=.01);});
-    var minor=names.filter(function(name){return major.indexOf(name)<0;});
-    var categories=major.concat(minor.length ? ["Other"] : []),max=Math.max.apply(null,rows.map(function(row){return row.total;}).concat([1]));
-    function color(name){return name === "Other" ? "#8d96a6" : boonColor(name);}
-    return '<section class="multiboon-chart generation-card" data-multiboon-chart><div class="chart-title"><h2>Squad boons</h2><span>Boon output</span></div><div class="multiboon-legend">'+categories.map(function(name){return '<span><i style="background:'+color(name)+'"></i>'+esc(name)+'</span>';}).join('')+'</div><div class="multiboon-rows">'+rows.map(function(row,index){
+    var defensive=['Stability','Resistance','Protection','Aegis','Resolution','Regeneration','Vigor'];
+    var names=Object.keys(totals).sort(function(a,b){var aa=defensive.indexOf(a),bb=defensive.indexOf(b);if(aa>=0||bb>=0)return (aa<0?99:aa)-(bb<0?99:bb);return totals[b]-totals[a] || a.localeCompare(b);});
+    // Every boon gets its own segment and chip; nothing is folded into "Other".
+    var categories=names;
+    var max=Math.max.apply(null,rows.map(function(row){return row.total;}).concat([1]));
+    function color(name){return boonColor(name);}
+    var chips='<button type="button" class="boon-chip boon-chip-all" data-boon-chip="" aria-pressed="true">All boons</button>'+
+      categories.map(function(name){
+        return '<button type="button" class="boon-chip" data-boon-chip="'+esc(name)+'" aria-pressed="false" style="--boon-chip-color:'+color(name)+'"><i class="boon-chip-dot" aria-hidden="true" style="background:'+color(name)+'"></i>'+esc(name)+'</button>';
+      }).join('');
+    return '<section class="multiboon-chart generation-card" data-multiboon-chart><div class="chart-title"><h2>Squad boons</h2><span>Boon output</span></div>'+'<div class="multiboon-legend boon-chips" role="group" aria-label="Filter the squad boon chart by boon">'+chips+'</div><div class="multiboon-head" role="group" aria-label="Sort the squad boon chart"><button type="button" data-boon-sort="name">Player</button><span>Selected boons</span><button type="button" data-boon-sort="value" aria-sort="descending">/sec ▼</button></div><div class="multiboon-rows">'+rows.map(function(row,index){
       var detail=row.name+' · Boon output: '+fmt(row.total);
       return (compact && index===10 ? '<details class="boon-more"><summary>Show all '+rows.length+' player rows / collapse</summary>' : '')+'<div class="multiboon-row" data-multiboon-player="'+esc(row.name)+'"><span class="multiboon-name">'+tablePlayer(row)+'</span><div class="multiboon-bar" tabindex="0" aria-label="'+esc(detail)+'" title="'+esc(detail)+'"><span class="multiboon-track">'+categories.map(function(name){
-        var value=name === 'Other' ? minor.reduce(function(sum,key){return sum+(row.boons[key] || 0);},0) : (row.boons[name] || 0);
-        return '<i data-boon="'+esc(name)+'" tabindex="0" data-tooltip="'+esc(row.name+' · '+name+': '+fmt(value))+'" aria-label="'+esc(row.name+' · '+name+': '+fmt(value))+'" style="background:'+color(name)+';width:'+(value/max*100)+'%"></i>';
-      }).join('')+'</span><span class="chart-tooltip">'+esc(detail)+'</span></div><b>'+fmt(row.total)+'</b></div>';
+        var value=row.boons[name] || 0;
+        return '<i data-boon="'+esc(name)+'" tabindex="0" data-value="'+value+'" data-tooltip="'+esc(row.name+' · '+name+': '+fmt(value))+'" aria-label="'+esc(row.name+' · '+name+': '+fmt(value))+'" style="background:'+color(name)+';width:'+(value/max*100)+'%"></i>';
+      }).join('')+'</span><span class="chart-tooltip">'+esc(detail)+'</span></div><b data-multiboon-total>'+fmt(row.total)+'</b></div>';
     }).join('')+(compact && rows.length>10 ? '</details>' : '')+'</div></section>';
+  }
+  function wireBoonFilter(chart) {
+    var chips=Array.from(chart.querySelectorAll("[data-boon-chip]"));
+    if (!chips.length) return;
+    function selectedBoons() {
+      try {
+        var parsed=JSON.parse(chart.getAttribute("data-boon-selected") || "[]");
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_error) { return []; }
+    }
+    function applyBoonFilter() {
+      var selected=selectedBoons(), all=selected.length === 0;
+      Array.from(chart.querySelectorAll(".multiboon-track [data-boon]")).forEach(function(segment) {
+        segment.hidden=!(all || selected.indexOf(segment.getAttribute("data-boon")) >= 0);
+      });
+      var stats=Array.from(chart.querySelectorAll(".multiboon-row")).map(function(row) {
+        var visible=all, shown=0;
+        Array.from(row.querySelectorAll("[data-boon]")).forEach(function(segment) {
+          if (!(all || selected.indexOf(segment.getAttribute("data-boon")) >= 0)) return;
+          var value=Number(segment.getAttribute("data-value")) || 0;
+          shown+=value;
+          if (value > 0) visible=true;
+        });
+        row.hidden=!visible;
+        var total=row.querySelector("[data-multiboon-total]");
+        if (total) total.textContent=fmt(shown);
+        var bar=row.querySelector('.multiboon-bar');
+        if (bar) {
+          var title=row.getAttribute('data-multiboon-player')+' · Boon output: '+fmt(shown);
+          bar.setAttribute('aria-label',title);bar.dataset.tooltip=title;
+        }
+        return {row:row,shown:shown,visible:visible,name:row.getAttribute("data-multiboon-player") || ""};
+      });
+      // Scale bars to the largest shown total so a single boon fills the width.
+      var maxShown=Math.max.apply(null,stats.map(function(item){return item.visible ? item.shown : 0;}).concat([0]));
+      stats.forEach(function(item) {
+        Array.from(item.row.querySelectorAll(".multiboon-track [data-boon]")).forEach(function(segment) {
+          var value=Number(segment.getAttribute("data-value")) || 0;
+          segment.style.width=(maxShown>0 ? value/maxShown*100 : 0)+"%";
+        });
+      });
+      sortBoonRows(stats);
+      chips.forEach(function(chip) {
+        var key=chip.getAttribute("data-boon-chip");
+        chip.setAttribute("aria-pressed", (key === "" ? all : selected.indexOf(key) >= 0) ? "true" : "false");
+      });
+    }
+    function sortBoonRows(stats) {
+      var mode=chart.getAttribute("data-boon-sort") || "value-desc";
+      stats.sort(function(a,b) {
+        if (a.visible !== b.visible) return a.visible ? -1 : 1;
+        if (mode === "name") return a.name.localeCompare(b.name);
+        var diff=mode === "value-asc" ? a.shown-b.shown : b.shown-a.shown;
+        return diff || a.name.localeCompare(b.name);
+      });
+      var container=chart.querySelector(".multiboon-rows"), more=container && container.querySelector("details.boon-more");
+      if (!container) return;
+      stats.forEach(function(item,index) {
+        if (more && index >= 10) more.appendChild(item.row);
+        else container.insertBefore(item.row, more || null);
+      });
+      Array.from(chart.querySelectorAll("[data-boon-sort]")).forEach(function(button) {
+        var key=button.getAttribute("data-boon-sort"), active=key === "name" ? mode === "name" : mode !== "name";
+        if (active) button.setAttribute("aria-sort", key === "name" ? "ascending" : (mode === "value-asc" ? "ascending" : "descending"));
+        else button.removeAttribute("aria-sort");
+        if (key === "value") button.textContent="/sec"+(active ? (mode === "value-asc" ? " ▲" : " ▼") : "");
+        if (key === "name") button.textContent="Player"+(active ? " ▲" : "");
+      });
+    }
+    Array.from(chart.querySelectorAll("[data-boon-sort]")).forEach(function(button) {
+      button.addEventListener("click", function() {
+        var key=button.getAttribute("data-boon-sort"), mode=chart.getAttribute("data-boon-sort") || "value-desc";
+        chart.setAttribute("data-boon-sort", key === "name" ? "name" : (mode === "value-desc" ? "value-asc" : "value-desc"));
+        applyBoonFilter();
+      });
+    });
+    chips.forEach(function(chip) {
+      chip.addEventListener("click", function() {
+        var selected=selectedBoons(), key=chip.getAttribute("data-boon-chip");
+        if (key === "") selected=[];
+        else {
+          var at=selected.indexOf(key);
+          if (at >= 0) selected.splice(at, 1); else selected.push(key);
+        }
+        chart.setAttribute("data-boon-selected", JSON.stringify(selected));
+        if (chart.getAttribute("data-boon-sort") !== "name") chart.setAttribute("data-boon-sort", "value-desc");
+        applyBoonFilter();
+      });
+    });
+    applyBoonFilter();
   }
   function boonGenerationCharts(compact) {
     var overview=multiboonGenerationChart(compact);
@@ -1710,7 +1820,22 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       segment("Condition Damage",condi,condiPct,profile.condition_damage_per_second,"condition") +
       "</div></article>";
   }
-  function ourEnemyComparison(pressure, scope, fight) {
+  function sessionScopeNote() {
+    return "<p class=\"session-scope-note\">Whole session · all opponents</p>";
+  }
+  function scopePressureAvailable(scope) {
+    if (!scope) return false;
+    var aggregate=scope.aggregate || {};
+    if (aggregate.pressure_scope === "session_only") return false;
+    return [aggregate.top_damage_skills, aggregate.conditions_in, aggregate.incoming_strips,
+      aggregate.cc, aggregate.pulls].some(function(rows){return (rows || []).length > 0;});
+  }
+  function ourEnemyComparison(pressure, scope, fight, enemySessionOnly) {
+    if (enemySessionOnly == null) {
+      enemySessionOnly = !!(scope || fight) && !!(pressure &&
+        (pressure.source_scope === "session_all_opponents" || pressure.source_scope === "session_only" ||
+         pressure.pressure_scope === "session_only"));
+    }
     var profile=pressure && pressure.damage_profile || {};
     var indexes=fight ? [Number(fight.index)] :
       (scope ? (scope.fight_indexes || []).map(Number) : null);
@@ -1771,7 +1896,9 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         {label:"Kills secured",ours:fightSum("kills"),enemy:fightSum("ally_deaths"),unit:"kills",drillKey:"kills"}
       ]}
     ];
-    if (!scope && !fight) groups.push({title:"Pressure Tools",rows:[
+    // Pressure Tools are session-wide squad metrics on our side and session-wide
+    // pressure on the enemy side; they are not scope-specific, so always show them.
+    groups.push({title:"Pressure Tools",rows:[
         {label:"Boon removal",ours:sumMetric("Support - Summary","boonstrips"),enemy:enemyStrips,unit:"boons removed"},
         {label:"Crowd control",ours:sumMetric("Offensive - Summary","appliedcrowdcontrol"),enemy:enemyCc,unit:"events",context:true},
         {label:"Pull-skill connected hits",ours:sumTotal("Outgoing Pulls"),enemy:enemyPulls,unit:"damage-hit proxy"}
@@ -1801,6 +1928,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       esc(scopeLabel) + " · " + fmt(fights) + " matched fight" + (fights === 1 ? "" : "s") +
       "</span></div><div class=\"duel-legend\"><span class=\"ours\">Our squad</span>" +
       "<span class=\"enemy\">Enemy</span></div>" +
+      (enemySessionOnly ? sessionScopeNote() : "") +
       "<div class=\"duel-grid\">" + rendered + "</div></article>";
   }
   function poisonContext() {
@@ -1976,18 +2104,19 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   }
   function pressurePanels(scope, fight) {
     var intel = model.enemy_intel || {};
-    var pressure = scope && scope.aggregate || intel.session_pressure || {};
-    var sessionOnly = pressure.pressure_scope === "session_only" ||
-      pressure.source_scope === "session_only" || (scope && !(scope.aggregate || {}).top_damage_skills);
-    if (scope && sessionOnly) pressure = intel.session_pressure || pressure;
+    var scoped = scope && scope.aggregate || null;
+    var hasScopedPressure = scopePressureAvailable(scope);
+    var pressure = hasScopedPressure ? scoped : (intel.session_pressure || scoped || {});
+    // Every selection renders every panel. Session-wide pressure stands in for a
+    // team or fight only when the report has no per-team pressure data, and the
+    // note makes that substitution visible.
+    var showingSession = (scope || fight) && !hasScopedPressure;
     var ccRows = pressure.control_profile || pressure.cc || [];
     var pullRows = pressure.pulls || [];
     var stripRows = (pressure.incoming_strips || []).concat(pressure.strips_in || [])
       .concat(pressure.generalized_incoming_strips || []);
-    var comparison=ourEnemyComparison(pressure, scope, fight);
-    if (scope) return comparison +
-      "";
-    return "" + comparison +
+    var comparison=ourEnemyComparison(pressure, scope, fight, showingSession);
+    var panels = comparison +
       damageProfileCard(pressure.damage_profile) +
       stripPressureComparison(pressure) +
       "<div class=\"intel-visuals\">" +
@@ -1998,6 +2127,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       pressureBars(ccRows, "Received Crowd Control", "control") +
       pressureBars(pullRows, "Connected Pulls", "control") + "</div>" +
       enemySkillPressureTable(pressure);
+    return (showingSession ? sessionScopeNote() : "") + panels;
   }
   function compositionComparison(scope, fight) {
     scope=scope || {};
@@ -2539,7 +2669,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     var boards = allBoards();
     var hasHistoricalLeaderboards=(model.leaderboards || []).some(function(board){return (board.rows || []).length;});
     var overview = subnav("overview", [["summary","Night Summary"],["timeline","Fight Timeline"]]) +
-      subpanel("overview", "summary", fightLinks() + fightOutcomesSection(true) + enemyCoverage() +
+      subpanel("overview", "summary", fightLinks() + srReview() + fightOutcomesSection(true) + enemyCoverage() +
         sectionHead("Fight review", "Outcome and high-impact findings", "Fight conversion, losses, incoming damage, and standout players without the table hunt.") +
         nightMvpCards() + outcomeChart() +
         boardGrid([], 8, "No overview boards were found."), false) +
@@ -2675,6 +2805,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       ".duel-heading{align-items:center;gap:10px;flex-wrap:wrap}.duel-heading>span:last-child{margin-left:auto}.duel-mode{display:inline-flex;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--panel-2)}.duel-mode button{border:0;border-radius:4px;padding:5px 8px;background:transparent;color:var(--muted);font:700 10px/1.2 Segoe UI,system-ui,sans-serif;cursor:pointer}.duel-mode button.selected{background:var(--accent);color:var(--on-accent)}",
       ".duel-legend{display:flex;gap:16px;margin-top:8px;color:var(--muted);font-size:12px}.duel-legend span:before{content:'';display:inline-block;width:18px;height:5px;margin-right:6px;border-radius:3px;vertical-align:middle}.duel-legend .ours:before{background:var(--accent)}.duel-legend .enemy:before{background:var(--bad)}",
       ".duel-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}.duel-grid h4{margin:0 0 7px;font-size:13px}.duel-row{display:grid;grid-template-columns:120px minmax(90px,1fr) 150px;align-items:center;gap:10px;width:100%;padding:9px 0;border:0;border-bottom:1px solid var(--line-soft);border-radius:0;background:transparent;color:var(--text);font:inherit;text-align:left}.duel-row[tabindex]{cursor:pointer}.duel-row[tabindex]:hover{background:var(--panel-2)}.duel-row>b{font-size:12px}.duel-row small{display:block;color:var(--muted);font-size:9px;font-weight:500}.duel-track{display:grid;grid-template-rows:repeat(2,5px);gap:3px;min-width:0}.duel-fill{display:block;min-width:2px;border-radius:4px}.duel-fill.ours{background:var(--accent)}.duel-fill.enemy{background:var(--bad)}.duel-values{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px;white-space:nowrap}.duel-values em{font-style:normal}.duel-normalized{display:none}.duel-card.normalized .duel-total{display:none}.duel-card.normalized .duel-normalized{display:flex}.normalization-note{padding-top:11px;border-top:1px solid var(--line-soft)}.normalization-note b{color:var(--text)}",
+      "p.session-scope-note{margin:10px 0 2px;padding:8px 11px;border:1px dashed var(--accent-2);border-radius:7px;background:color-mix(in srgb,var(--accent-2) 12%,var(--panel-2));color:var(--text);font-size:11px;line-height:1.45}",
       ".comp-compare{padding:16px;border:1px solid var(--line);border-top:3px solid var(--purple);border-radius:10px;background:var(--panel);margin:16px 0}.comp-compare>p{margin:12px 0 0;color:var(--muted);font-size:11px}.comp-size-line{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}.comp-size-line span{padding:7px 9px;border:1px solid var(--line-soft);border-radius:6px;color:var(--muted);font-size:11px}.comp-size-line b{color:var(--text)}.comp-legend,.comp-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(120px,1fr) minmax(120px,1fr);gap:12px;align-items:center}.comp-legend{padding:7px 0;color:var(--muted);font-size:10px;text-transform:uppercase}.comp-row{width:100%;padding:7px 0;border:0;border-top:1px solid var(--line-soft);border-radius:0;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}.comp-row:hover{background:var(--panel-2)}.comp-bar{position:relative;display:flex;align-items:center;justify-content:flex-end;min-width:0;height:18px;background:var(--panel-2);border-radius:4px;overflow:hidden}.comp-bar i{position:absolute;inset:0 auto 0 0;border-radius:4px;background:var(--accent)}.comp-bar.enemy i{background:var(--bad)}.comp-bar b{position:relative;padding:0 5px;font-size:10px}",
       ".damage-segment{min-width:0;padding:11px;border:1px solid var(--line-soft);border-left:4px solid var(--role-dps);border-radius:7px;background:var(--panel-2);color:var(--text);font:inherit;text-align:left;cursor:pointer}",
       ".damage-segment.condition{border-left-color:var(--purple)}.damage-segment span,.damage-segment strong,.damage-segment b{display:block}.damage-segment span{color:var(--muted);font-size:11px}.damage-segment strong{font-size:20px}.damage-segment b{color:var(--accent-2)}",
@@ -2748,7 +2879,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   function fightDrillHtml(fight) {
     if (!fight) return "";
     var reportUrl=safeFightUrl(fight.report_url || fight.log_url);
-    return "<div class=\"drill-kpis\"><div><span>Enemy</span><b>" + fmt(fight.enemy) +
+    var stats = "<div class=\"drill-kpis\"><div><span>Enemy</span><b>" + fmt(fight.enemy) +
       "</b></div><div><span>Our squad</span><b>" + fmt(fight.squad) + "</b></div><div><span>Enemy downs</span><b>" +
       fmt(fight.downs) + "</b></div><div><span>Enemy kills</span><b>" + fmt(fight.kills) +
       "</b></div><div><span>Our downs</span><b>" + fmt(fight.ally_downs) +
@@ -2764,6 +2895,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       " · " + esc(fight.duration || "Duration unavailable") + " · " + fmt(fight.allies) + " allied players outside squad</p>" +
       (reportUrl ? "<p><a class=\"fight-log-link\" href=\"" + esc(reportUrl) +
         "\" target=\"_blank\" rel=\"noopener\">Open Fight Log</a></p>" : "");
+    return srTimeline(fight.index,stats) || stats;
   }
   function summaryDrillHtml(key) {
     var fights=(model.fights || []).slice(), totals=model.totals || {};
@@ -2988,14 +3120,49 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     var playerKinds=["leaderboard-row","session-player","condition-row","night-mvp"];
     var playerProfile=!!rich && (playerKinds.indexOf(kind) >= 0 || (kind === "chart-bar" && rich.indexOf("data-player-profile") >= 0));
     var evidenceNode=doc.getElementById("drill-evidence");
-    evidenceNode.hidden=playerProfile;
-    evidenceNode.textContent=playerProfile ? "" : (trigger.getAttribute("data-drill-evidence") || "Report evidence");
+    var replay=!!dialog.querySelector('[data-sr-timeline]');
+    evidenceNode.hidden=playerProfile || replay;
+    evidenceNode.textContent=evidenceNode.hidden ? "" : (trigger.getAttribute("data-drill-evidence") || "Report evidence");
     var drillBody=dialog.querySelector(".drill-body");
     doc.__drillTrigger=trigger;
     if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", "");
     if (drillBody) drillBody.scrollTop=0;
+    srBind(doc,trigger);
+  }
+  function wireParticipationFloor(doc) {
+    var tables=Array.from(doc.querySelectorAll('.board table')).filter(function(t){return t.querySelector('tbody tr[data-participation]');});
+    if(!tables.length)return;
+    var panel=doc.createElement('label');panel.className='ranking-participation-controls';
+    panel.textContent='Minimum participation for rankings: ';
+    var select=doc.createElement('select');select.id='ranking-min-participation';
+    [0,2,5,10,15].forEach(function(minutes){var option=doc.createElement('option');option.value=minutes;option.textContent=minutes?minutes+' minutes':'All observed participants';select.appendChild(option);});
+    select.value=String(rankingMinMinutes);panel.appendChild(select);
+    var note=doc.createElement('span');note.textContent=' Tables with recorded participation time.';panel.appendChild(note);
+    doc.querySelector('main').prepend(panel);
+    function apply(table){
+      var rows=Array.from(table.querySelectorAll('tbody tr')),qualified=[];
+      rows.forEach(function(row){var raw=row.getAttribute('data-participation'),seconds=raw==null||raw===''?null:Number(raw);var excluded=rankingMinMinutes>0&&seconds!=null&&Number.isFinite(seconds)&&seconds<rankingMinMinutes*60;row.dataset.minimumTimeExcluded=excluded?'true':'false';if(!excluded)qualified.push(row);});
+      var board=table.closest('.board'),expand=board && board.querySelector('[data-expand-board]'),expanded=expand && expand.getAttribute('aria-expanded')==='true',limit=Number(table.getAttribute('data-initial-limit')||5);
+      rows.forEach(function(row){row.hidden=row.dataset.minimumTimeExcluded==='true';});
+      qualified.forEach(function(row,index){row.hidden=!expanded&&index>=limit;var rank=row.querySelector('[data-rank-cell]');if(rank)rank.textContent=String(index+1);});
+      if(expand)expand.textContent=expanded?'Collapse':'Expand all '+qualified.length;
+      table.dataset.minimumParticipationMinutes=rankingMinMinutes;
+    }
+    doc.__applyParticipationFloor=function(table){if(tables.indexOf(table)>=0)apply(table);};
+    select.addEventListener('change',function(){rankingMinMinutes=Number(select.value);tables.forEach(apply);});
+    if(rankingMinMinutes)tables.forEach(apply);
   }
   function wireInteractive(doc) {
+    wireParticipationFloor(doc);
+    // Simple also exposes drill targets; provide the same accessible dialog.
+    if (!doc.getElementById('drilldown')) {
+      var dialog=doc.createElement('dialog');dialog.id='drilldown';dialog.setAttribute('aria-labelledby','drill-title');
+      dialog.innerHTML='<div class="drill-head"><h2 id="drill-title">Details</h2><button type="button" id="drill-close" aria-label="Close details">Close</button></div><div class="drill-body"><div id="drill-detail"></div><div id="drill-evidence"></div></div>';
+      doc.body.appendChild(dialog);
+      var dialogStyle=doc.createElement('style');
+      dialogStyle.textContent='dialog#drilldown{width:min(860px,calc(100vw - 28px));max-height:88vh;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);overflow:auto}dialog#drilldown::backdrop{background:rgba(0,0,0,.74)}.drill-head{display:flex;justify-content:space-between;align-items:center;gap:14px}.drill-body{overflow:auto;max-height:70vh}';
+      doc.head.appendChild(dialogStyle);
+    }
     Array.from(doc.querySelectorAll("thead button[data-sort-key]")).forEach(function(button){
       var th=button.closest("th");
       if (!th.hasAttribute("aria-sort")) th.setAttribute("aria-sort","none");
@@ -3007,15 +3174,22 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       doc.querySelectorAll('table').forEach(function(table){var row=table.querySelector('tbody tr');if(!row)return;Array.from(row.children).forEach(function(cell,index){if(cell.classList.contains('number'))table.querySelectorAll('thead tr').forEach(function(head){if(head.children[index])head.children[index].classList.add('numeric-header');});});});
     }
     prepareCharts();
+    doc.querySelectorAll('[data-multiboon-chart]').forEach(function(chart){wireBoonFilter(chart);});
     function responsiveMetrics() {
-      doc.querySelectorAll('.metric-grid,.table-wrap table').forEach(function(table){
-        var first=table.querySelector('tbody tr'),heads=table.querySelectorAll('thead tr:first-child th');
-        if(!first || !heads.length || !first.querySelector('.table-player') || !table.getBoundingClientRect().width)return;
+      // Measure visible tables together; never force a full-report layout after
+      // each table's cell/Details mutations. Prepare immutable metric content once.
+      var visible=Array.from(doc.querySelectorAll('.metric-grid,.table-wrap table')).map(function(table){
+        return {table:table,first:table.querySelector('tbody tr'),heads:table.querySelectorAll('thead tr:first-child th'),width:table.getBoundingClientRect().width};
+      }).filter(function(item){return item.first && item.heads.length && item.first.querySelector('.table-player') && item.width;});
+      visible.forEach(function(item){
+        var table=item.table,first=item.first,heads=item.heads;
+        table.classList.remove('responsive-condensed');
+        if(table.__responsivePrepared)return;
         var identity=Array.from(first.cells).findIndex(function(c){return !!c.querySelector('.table-player');});
         var primary=Array.from(first.cells).findIndex(function(c){return c.matches('[data-ranking-cell],[data-metric-cell]');});
         if(primary<0)primary=Array.from(first.cells).findIndex(function(c,i){return i>identity&&c.classList.contains('number');});
         if(primary<0)return;
-        table.classList.add('responsive-metrics');table.classList.remove('responsive-condensed');
+        table.classList.add('responsive-metrics');
         var primaryColumns=Array.from(first.cells).map(function(c,i){return c.matches('[data-ranking-cell],[data-metric-cell="0"]') ? i : -1;}).filter(function(i){return i>=0;});
         if(!primaryColumns.length)primaryColumns=[primary];
         table.dataset.primaryCount=primaryColumns.length;
@@ -3029,12 +3203,35 @@ _SHELL_TEMPLATE = r"""<!doctype html>
           if(!details){details=doc.createElement('details');details.className='row-metric-details';details.innerHTML='<summary>Details</summary><dl></dl>';details.addEventListener('click',function(e){e.stopPropagation();});cell.appendChild(details);}
           details.querySelector('dl').innerHTML=extras.map(function(i){var button=heads[i].querySelector('button'),key=button && button.getAttribute('data-sort-key'),raw=key && row.getAttribute('data-'+key),label=button && (button.dataset.detailLabel || button.title) || heads[i].textContent.trim();return '<dt>'+esc(label)+'</dt><dd>'+esc(raw!=null && /^m\d+-/.test(key)?fmt(finiteMetric(raw)):row.cells[i].textContent.trim())+'</dd>';}).join('');
         });
-        if(table.scrollWidth>table.parentElement.clientWidth+1)table.classList.add('responsive-condensed');
+        table.__responsivePrepared=true;
       });
+      var measurements=visible.map(function(item){return {table:item.table,overflow:item.table.scrollWidth>item.table.parentElement.clientWidth+1};});
+      measurements.forEach(function(item){item.table.classList.toggle('responsive-condensed',item.overflow);});
+    }
+    var responsiveQueued=false;
+    function scheduleResponsive(){
+      if(responsiveQueued)return;
+      responsiveQueued=true;
+      doc.defaultView.requestAnimationFrame(function(){responsiveQueued=false;responsiveMetrics();});
     }
     responsiveMetrics();
-    doc.defaultView.addEventListener('resize',responsiveMetrics);
-    doc.addEventListener('click',function(){queueMicrotask(responsiveMetrics);});
+    doc.defaultView.addEventListener('resize',scheduleResponsive);
+    // Replay controls don't affect any of the report's tables or charts.
+    function replayControl(event){return !!event.target.closest?.('[data-sr-timeline]');}
+    doc.addEventListener('click',function(event){if(!replayControl(event))scheduleResponsive();});
+    // "Include part-time players": toggling the checkbox flips the card's data-part-time
+    // attribute, which the stylesheet uses to show or hide the part-time points. The
+    // points are never removed, so DOM counts stay stable regardless of the toggle.
+    Array.from(doc.querySelectorAll('.part-time-toggle')).forEach(function(toggle){
+      toggle.addEventListener('change',function(){
+        var card=toggle.closest('[data-bubble-chart], [data-support-rate-chart]');
+        if(card){
+          card.setAttribute('data-part-time',toggle.checked?'included':'excluded');
+          var count=card.querySelector('.part-time-count');
+          if(count)count.textContent=count.getAttribute('data-part-time-count')+' part-time players '+(toggle.checked?'included':'hidden');
+        }
+      });
+    });
     function hidePopup(){popup.hidden=true;}
     function showPopup(event) {
       var target=event.target.closest && event.target.closest(tooltipSelector);
@@ -3057,8 +3254,8 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     }
     // Focus scrolling emits pointer enter/leave without user pointer movement.
     var keyboardPoint=null,popupOwner=null;
-    doc.addEventListener('pointermove',function(event){keyboardPoint=null;popupOwner=event;showPopup(event);highlightPoint(event);});
-    doc.addEventListener('focusin',function(event){keyboardPoint=event.target.closest('[data-highlight-point]');popupOwner=event;showPopup(event);});
+    doc.addEventListener('pointermove',function(event){keyboardPoint=null;popupOwner=event;showPopup(event);if(!replayControl(event))highlightPoint(event);});
+    doc.addEventListener('focusin',function(event){keyboardPoint=event.target.closest('[data-highlight-point],.support-rate-row,[data-boon]');popupOwner=event;showPopup(event);});
     doc.addEventListener('pointerout',function(event){if(!keyboardPoint && (!event.relatedTarget || !event.relatedTarget.closest(tooltipSelector)))hidePopup();});
     doc.addEventListener('focusout',function(){keyboardPoint=null;popupOwner=null;hidePopup();});
     doc.addEventListener('scroll',function(){
@@ -3073,7 +3270,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       });
     },true);
     doc.addEventListener('keydown',function(event){if(event.key==='Escape')hidePopup();});
-    doc.addEventListener('click',function(){hidePopup();prepareCharts();});
+    doc.addEventListener('click',function(event){hidePopup();if(!replayControl(event))prepareCharts();});
     function highlightPoint(event) {
       var key=event.target.closest('[data-highlight-point]'),card=event.target.closest('[data-bubble-chart]');
       if (!key && doc.activeElement && doc.activeElement.matches('[data-highlight-point]')) {key=doc.activeElement;card=key.closest('[data-bubble-chart]');}
@@ -3160,6 +3357,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         });
         button.setAttribute("aria-expanded", expanded ? "false" : "true");
         button.textContent=expanded ? "Expand all " + board.querySelectorAll("tbody tr").length : "Collapse";
+        if(doc.__applyParticipationFloor)doc.__applyParticipationFloor(table);
         return;
       }
 
@@ -3171,9 +3369,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
         var direction=current === "ascending" ? "descending" :
           current === "descending" ? "ascending" : "descending";
         rows.sort(function(a,b){
-          if (table.hasAttribute("data-metric-grid") || table.closest('[data-support-metric]')) return compareMetricValues(a.getAttribute("data-"+key),b.getAttribute("data-"+key),direction);
-          var first=Number(a.getAttribute("data-"+key)) || 0,second=Number(b.getAttribute("data-"+key)) || 0;
-          return (first-second)*(direction === "ascending" ? 1 : -1);
+          return compareMetricValues(a.getAttribute("data-"+key),b.getAttribute("data-"+key),direction);
         });
         Array.from(table.querySelectorAll("button[data-sort-key]")).forEach(function(button){
           button.removeAttribute("data-sort-direction");
@@ -3188,6 +3384,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
           tbody.appendChild(row); row.hidden=!expanded && index>=limit;
           var rank=row.querySelector("[data-rank-cell]"); if (rank) rank.textContent=String(index+1);
         });
+        if(doc.__applyParticipationFloor)doc.__applyParticipationFloor(table);
         return;
       }
     });
@@ -3396,12 +3593,27 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       detailSelect.addEventListener("change", drawEnemy);
     }
   }
+  function _playerHasContent(player) {
+    var name=player && (typeof player.name==="string" ? player.name.trim() : "");
+    if (!name) return false;
+    var comments=player.comments || [];
+    for (var i=0;i<comments.length;i++) {
+      var t=comments[i].text;
+      if (t && typeof t==="string" && t.trim()) return true;
+    }
+    var cats=player.categories || {};
+    var keys=Object.keys(cats);
+    for (var j=0;j<keys.length;j++) {
+      if (cats[keys[j]]) return true;
+    }
+    return false;
+  }
   function wallEnabled() {
     return !!(model && model.sparky_wall && model.sparky_wall.enabled === true);
   }
   function renderWall() {
     if (!wallEnabled()) return "";
-    var players=model.sparky_wall.players || [];
+    var players=(model.sparky_wall.players || []).filter(_playerHasContent);
     var previewNote=model.sparky_wall.preview === true ? (model.sparky_wall.demo === true ?
       "<p class=\"empty wall-preview\">Demo content — fictional players and sample callouts for reviewing this interface. Not historical commentary from this raid.</p>" :
       "<p class=\"empty wall-preview\"><b>Preview only.</b> This reference has no recorded AI commentary. This empty Wall demonstrates the optional view; real reports only show it when AI commentary is enabled. No quotes have been invented.</p>") : "";
@@ -3428,6 +3640,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     return docs[view];
   }
   function show(view) {
+    if(frame.contentDocument && frame.contentDocument.__srStop)frame.contentDocument.__srStop();
     if (views.indexOf(view) < 0) view = settings.defaultView;
     currentView = view;
     Array.from(document.querySelectorAll("[data-view]")).forEach(function (button) {
@@ -3438,6 +3651,11 @@ _SHELL_TEMPLATE = r"""<!doctype html>
       catch (_error) {}
       if (currentView !== "classic") {
         try { wireInteractive(frame.contentDocument); } catch (_error) {}
+        if (openReplay && (currentView === 'simple' || currentView === 'sparky')) {
+          openReplay = false;
+          var first = frame.contentDocument.querySelector('.sr-play button[data-sr-start]');
+          if (first) first.click();
+        }
       }
     };
     frame.srcdoc = documentFor(view);
@@ -3481,6 +3699,16 @@ _SHELL_TEMPLATE = r"""<!doctype html>
   try {
     var modelJson = await inflatePayload("night-model-payload");
     model = JSON.parse(modelJson);
+    // Restore exact coordinates before any view or chart uses the replay.
+    for (const fight of model.combat_review?.fights || []) {
+      for (const track of fight.tracks || []) {
+        const xy = track.xy_delta;
+        if (!xy) continue;
+        for (let i = 2; i < xy.length; i++) if (xy[i] !== null) xy[i] += xy[i-2] ?? 0;
+        track.xy = xy;
+        delete track.xy_delta;
+      }
+    }
     if (wallEnabled()) {
       views.push("wall");
       document.querySelector('[data-view="wall"]').hidden=false;
@@ -3495,7 +3723,7 @@ _SHELL_TEMPLATE = r"""<!doctype html>
     } catch (_error) {}
     var match = /[#&]view=(sparky|simple|classic|wall)/.exec(location.hash || "");
     if (match) preferred = match[1];
-    show(preferred);
+    show(openReplay ? 'simple' : preferred);
   } catch (error) {
     opening.className = "error";
     opening.textContent = "Could not open this report: " + error.message;
@@ -3537,6 +3765,42 @@ def _source_profession_colors(classic_html: str) -> dict[str, str]:
     return colors
 
 
+def _position_transport(model):
+    """Reduce integer position entropy without rounding or changing caller data."""
+    review = model.get('combat_review')
+    if not review or not review.get('fights'):
+        return model
+    def delta(track):
+        if not isinstance(track, dict):
+            return track
+        xy = track.get('xy')
+        if (not isinstance(xy, list) or len(xy) < 4 or len(xy) % 2 or 'xy_delta' in track
+                or not all(x is None or type(x) is int and abs(x) <= 2**40 for x in xy)):
+            return track
+        out = track.copy()
+        del out['xy']
+        out['xy_delta'] = [x - (xy[i-2] or 0) if i >= 2 and x is not None else x
+                           for i, x in enumerate(xy)]
+        return out
+    fights = [dict(f, tracks=[delta(t) for t in f['tracks']]) if f.get('tracks') else f
+              for f in review['fights']]
+    return dict(model, combat_review=dict(review, fights=fights))
+
+
+def _restore_positions(model):
+    # Only operate on the newly decoded model. Older reports still have xy.
+    for fight in (model.get('combat_review') or {}).get('fights') or []:
+        for track in fight.get('tracks') or []:
+            if not isinstance(track, dict) or 'xy_delta' not in track:
+                continue
+            xy = track.pop('xy_delta')
+            for i in range(2, len(xy)):
+                if xy[i] is not None:
+                    xy[i] += xy[i-2] or 0
+            track['xy'] = xy
+    return model
+
+
 def build_switchable_report(
     classic_html: str,
     night_model: dict[str, Any],
@@ -3560,7 +3824,7 @@ def build_switchable_report(
     title = (
         html_escape.unescape(title_match.group(1).strip())
         if title_match
-        else "SparkyBot Night Report"
+        else "SparkyBot Session Report"
     )
     payload = base64.b64encode(
         gzip.compress(classic_html.encode("utf-8"), 9)
@@ -3570,7 +3834,7 @@ def build_switchable_report(
          "dpsreportLinksEnabled": bool(dpsreport_links_enabled)}, separators=(",", ":")
     )
     model_json = json.dumps(
-        night_model, ensure_ascii=False, separators=(",", ":")
+        _position_transport(night_model), ensure_ascii=False, separators=(",", ":")
     ).replace("<", "\\u003c")
     model_payload = base64.b64encode(
         gzip.compress(model_json.encode("utf-8"), 9)
@@ -3581,10 +3845,15 @@ def build_switchable_report(
         "__MODEL_PAYLOAD__": model_payload,
         "__PAYLOAD__": payload,
     }
+    template = _SHELL_TEMPLATE
+    from core.battlefield import license_link, script as battlefield_script
+    atlas = (night_model.get("combat_review") or {}).get("atlas")
+    template = template.replace("</head>", license_link(atlas) + "</head>", 1)
+    template = template.replace("__REVIEW_PANEL__", battlefield_script() + "\n" + _REVIEW_SCRIPT)
     return re.sub(
-        r"__(?:TITLE|SETTINGS|MODEL_PAYLOAD|PAYLOAD)__",
+        r'__(?:TITLE|SETTINGS|MODEL_PAYLOAD|PAYLOAD)__',
         lambda match: replacements[match.group(0)],
-        _SHELL_TEMPLATE,
+        template,
     )
 
 
@@ -3615,7 +3884,26 @@ def unpack_night_model(report: str) -> dict[str, Any]:
         raise ValueError("switchable report model payload is corrupt") from exc
     if not isinstance(model, dict):
         raise ValueError("switchable report model payload is not an object")
-    return model
+    return _restore_positions(model)
+
+
+def compact_report(report: str) -> str:
+    """Make a transport-only variant. Preserve all metrics, Classic, settings and Wall."""
+    match = _MODEL_PAYLOAD_RE.search(report)
+    if not match:
+        return report
+    model = unpack_night_model(report)
+    review = model.get('combat_review')
+    if not review or review.get('compact'):
+        return report
+    for row in review.get('fights', []):
+        row.pop('tracks', None)
+        row.pop('skills', None)
+    review.pop('atlas', None)
+    review['compact'] = True
+    payload = json.dumps(model, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+    encoded = base64.b64encode(gzip.compress(payload.encode('utf-8'), 6)).decode('ascii')
+    return report[:match.start(1)] + encoded + report[match.end(1):]
 
 
 def convert_report_file(
@@ -3627,8 +3915,9 @@ def convert_report_file(
     enemy_role_evidence: dict[str, Any] | None = None,
     player_skill_evidence: dict[str, Any] | None = None,
     fight_outcomes: dict[str, Any] | None = None,
+    combat_frames: list[dict[str, Any]] | None = None,
 ) -> Path:
-    """Atomically replace a packed/raw upstream report with the three-view shell."""
+    """Atomically replace a packed/raw upstream report with the multi-view shell."""
     path = Path(report_path)
     source = path.read_text(encoding="utf-8")
     if _VIEWER_MARKER in source:
@@ -3639,14 +3928,25 @@ def convert_report_file(
         classic_html = source
     selected_match = _SELECTED_FIGHTS_RE.search(path.name)
     selected_fights = int(selected_match.group(1)) if selected_match else None
+    night_model = build_night_model(
+        list(tiddlers), selected_fights=selected_fights,
+        enemy_role_evidence=enemy_role_evidence,
+        player_skill_evidence=player_skill_evidence,
+        fight_outcomes=fight_outcomes,
+    )
+    if combat_frames:
+        try:
+            from core.combat_review import assemble
+            review = assemble(combat_frames, night_model)
+            if review['fights']:
+                json.dumps(review, allow_nan=False)
+                night_model['combat_review'] = review
+        except (ValueError, TypeError, LookupError, AttributeError, ArithmeticError, OSError):
+            import logging
+            logging.getLogger(__name__).warning('Optional replay evidence could not be assembled')
     switched = build_switchable_report(
         classic_html,
-        build_night_model(
-            list(tiddlers), selected_fights=selected_fights,
-            enemy_role_evidence=enemy_role_evidence,
-            player_skill_evidence=player_skill_evidence,
-            fight_outcomes=fight_outcomes,
-        ),
+        night_model,
         default_view=default_view,
         dpsreport_links_enabled=dpsreport_links_enabled,
     )

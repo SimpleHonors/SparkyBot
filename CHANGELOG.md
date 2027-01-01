@@ -2,6 +2,21 @@
 
 All notable changes to SparkyBot will be documented in this file.
 
+## [2.4.1] — 2027-01-01
+
+### Added
+
+- Open a highlight or select a fight in a session report to replay recorded movement, inspect casts and jump to downs, deaths and recoveries. Simple and Pro include the replay; Classic keeps the original report.
+- Squad Synergy compares returning parties. Similar matchups shows comparable fights from the same session when there is enough evidence.
+- In Settings → Fight Summary, turn on **Extra replay detail from combat logs** to add local AxiLog data when it matches the Elite Insights fight. This option is off by default.
+
+### Fixed
+
+- Discord receives the overview and the report in one message. A failed file upload no longer leaves a separate overview behind. If an upload times out, check the channel before trying again.
+- Elapsed time uses the earliest start and the latest end, even when the combat logs are out of order. Time in combat stays separate.
+- Generating a second report with the same name no longer replaces the first one. Editing the name before posting changes the Discord title and attachment name, not the saved report.
+- When a full ZIP is too large, SparkyBot can send a smaller copy without map replay. The original report stays on your computer.
+
 ## [2.4.0] — 2026-12-11
 
 ### Added

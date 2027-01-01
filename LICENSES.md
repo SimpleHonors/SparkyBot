@@ -6,7 +6,9 @@ each license obligation is met.
 | Component | License | How We Comply |
 |---|---|---|
 | SparkyBot | MIT | Our code. See [LICENSE](./LICENSE). |
-| GW2 Elite Insights Parser CLI | MIT | Bundled in the release package. License text included in [THIRD_PARTY_LICENSES/](./THIRD_PARTY_LICENSES/GW2-Elite-Insights-Parser.LICENSE). |
+| GW2 Elite Insights Parser CLI | MIT | Installed separately at runtime. [License text](./THIRD_PARTY_LICENSES/GW2-Elite-Insights-Parser.LICENSE). |
+| AxiLog 1.28.0 by darkharasho | MIT | The Windows app includes the parser for local replay details. [License text](./THIRD_PARTY_LICENSES/AxiLog.LICENSE). |
+| WvW replay imagery and objectives | ArenaNet Content Terms of Use and separate map-data terms | Only for the unofficial, non-commercial fan project. These are not MIT-licensed application code. [Notices and sources](./THIRD_PARTY_LICENSES/Battlefields.md). |
 | PySide6 / Qt | LGPL-3.0 | Dynamically linked into binary builds. The source code of the application is publicly available in this repository. Users can relink with a modified PySide6 per LGPL-3.0 section 4(d). |
 | watchdog | Apache-2.0 | Python dependency installed at runtime. License text available at https://www.apache.org/licenses/LICENSE-2.0. |
 | requests | Apache-2.0 | Python dependency installed at runtime. License text available at https://www.apache.org/licenses/LICENSE-2.0. |

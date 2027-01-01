@@ -172,51 +172,30 @@ class DiscordBot:
 
     def send_file(self, file_path: Path, caption: str = "",
                   embed=None, extra_files: list | None = None) -> bool:
-        """Send a file attachment to Discord, optionally with a rich embed.
-
-        When *extra_files* is provided, each Path is attached as an additional
-        file in the same multipart post (file0=file_path, file1=extra_files[0], …).
-        """
+        """Keep the session card and the selected file in the same message."""
         if not self.webhook_url:
             logger.warning("No Discord webhook configured")
             return False
-
+        payload = {"content": caption, "allowed_mentions": {"parse": []}}
+        if embed is not None:
+            payload["embeds"] = [embed]
         try:
-            files: dict = {}
-
-            with open(file_path, 'rb') as f:
-                files['file'] = (file_path.name, f.read())
-
-            if extra_files:
-                for idx, ef in enumerate(extra_files, start=1):
-                    with open(ef, 'rb') as efh:
-                        files[f'file{idx}'] = (ef.name, efh.read())
-
-            data: dict = {}
-            if embed is not None:
-                payload = {"content": caption, "embeds": [embed]}
-                data['payload_json'] = json.dumps(payload)
-            else:
-                data['content'] = caption
-
+            files = {}
+            for index, path in enumerate([file_path, *(extra_files or ())]):
+                files[f'files[{index}]'] = (path.name, path.read_bytes())
             response = requests.post(
-                self.webhook_url,
-                data=data,
-                files=files,
-                timeout=self.timeout + 15
+                self.webhook_url, data={"payload_json": json.dumps(payload)},
+                files=files, timeout=max(self.timeout, 120),
+                allow_redirects=False,
             )
-
-            # File uploads return 200; webhook-only posts return 204
-            if response.status_code in (200, 204):
-                logger.info(f"File sent successfully: {file_path.name}")
-                return True
-            else:
-                logger.error(f"Discord file upload error: {response.status_code}")
-                return False
-
-        except requests.RequestException as e:
-            logger.error(f"Failed to send file: {e}")
+        except (OSError, requests.RequestException) as exc:
+            logger.error("Discord file upload failed (%s)", type(exc).__name__)
             return False
+        if response.status_code in (200, 204):
+            logger.info("File sent successfully: %s", file_path.name)
+            return True
+        logger.error("Discord file upload error: %s", response.status_code)
+        return False
 
     def send_audio(self, audio_bytes: bytes,
                    audio_filename: str = "commentary.mp3") -> bool:

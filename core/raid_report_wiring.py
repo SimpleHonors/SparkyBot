@@ -94,6 +94,7 @@ def make_runner(config):
     return RaidReportRunner(
         dpsreport_links_enabled=getattr(config, "dpsreport_links_enabled", True),
         ai_enabled=getattr(config, "enable_ai_analysis", False),
+        replay_details=getattr(config, "raidreport_replay_details", False),
         log_folder=log_folder,
         cache=cache,
         parse_log=_parse_log,
@@ -122,30 +123,25 @@ def publish_result(config, result):
     """
     from core.report_publisher import publish_report
     from core.discord_bot import DiscordWebhookManager
-    from core.raid_report import make_publish_embed
+    from core.raid_report import make_publish_embed, report_for_post
 
     dm = DiscordWebhookManager(config)
     destination = config.get_raid_report_discord_webhook_index()
     bot = dm.get_webhook(destination)
     if bot is None:
         raise RuntimeError("No active Discord webhook configured")
-    embed = make_publish_embed(result)
-    embed["color"] = int(getattr(config, "embed_color", 0x5865F2))
-
-    # Wrap-up embed / AI zingers / voice-recap mp3 are PARKED until the
-    # recap is respec'd with data worth reporting (operator, 2026-07-19).
-    # Deliberately not config-gated: configs written by older versions
-    # have the old true defaults baked in (save() persists every key),
-    # so a config flag cannot be trusted to keep this off.
-    if not bot.send_message("", embeds=[embed]):
-        raise RuntimeError("Discord overview post failed")
-    publish_report(
-        result.html_path,
-        send_file=bot.send_file,
-        caption="",
-        embed=None,
-        always_zip=getattr(config, 'raidreport_always_zip', False),
-    )
+    # Only submit the card once the selected attachment is ready. Never
+    # leave a separate overview behind when a file cannot be delivered.
+    with report_for_post(result, result.name) as outgoing:
+        embed = make_publish_embed(outgoing)
+        embed["color"] = int(getattr(config, "embed_color", 0x5865F2))
+        publish_report(
+            outgoing.html_path,
+            send_file=bot.send_file,
+            embed=embed,
+            always_zip=getattr(config, 'raidreport_always_zip', False),
+            compact_if_oversize=getattr(config, 'raidreport_compact_oversize', True),
+        )
 
 
 def build_raid_report_tab(config, parent=None):
@@ -224,6 +220,7 @@ def run_headless_raid_report(config):
     runner = RaidReportRunner(
         dpsreport_links_enabled=getattr(config, "dpsreport_links_enabled", True),
         ai_enabled=getattr(config, "enable_ai_analysis", False),
+        replay_details=getattr(config, "raidreport_replay_details", False),
         log_folder=log_folder,
         cache=cache,
         parse_log=_parse_log,

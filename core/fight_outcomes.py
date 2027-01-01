@@ -73,6 +73,25 @@ def _intervals(actor, key):
     return out
 
 
+def death_starts(actor):
+    """Count a continuous dead interval once, even across replay segments."""
+    starts = []
+    through = None
+    for begin, end in sorted(_intervals(actor, 'dead')):
+        if through is None or begin > through:
+            starts.append(begin)
+        through = end if through is None else max(through, end)
+    return starts
+
+
+def state_count(actor, state):
+    """Use the full-fight count even when a replay timestamp is missing."""
+    recorded = _def0(actor).get(state + 'Count')
+    if type(recorded) is int and recorded >= 0:
+        return recorded
+    return len(death_starts(actor) if state == 'dead' else _intervals(actor, state))
+
+
 def _series(actor, key):
     arr = _first(_dict(actor).get(key))
     if isinstance(arr, list):
@@ -174,7 +193,7 @@ def _analyse(data):
     if end:
         fight["time_end"] = end
     our_deaths = sum(int(_num(_def0(p).get("deadCount"))) for p in players)
-    enemy_deaths = sum(len(_intervals(e, "dead")) for e in enemies)
+    enemy_deaths = sum(state_count(e, "dead") for e in enemies)
     fight["our_deaths"] = our_deaths
     fight["enemy_deaths"] = enemy_deaths
     if enemy_deaths > our_deaths:
@@ -247,7 +266,7 @@ def _analyse(data):
     fight["cc_received_per_member_min"] = cc / n / minutes if n and minutes > 0 else None
     fight["stuns_broken_pct"] = _ratio(sb, cc, 100.0)
 
-    edowns = sum(len(_intervals(e, "down")) for e in enemies)
+    edowns = sum(state_count(e, "down") for e in enemies)
     fight["enemy_downs"] = edowns
     fight["downs_to_kills_pct"] = _ratio(enemy_deaths, edowns, 100.0)
     against = sum(_num(_dict(_first(p.get("statsAll"))).get("againstDownedDamage")) for p in players)

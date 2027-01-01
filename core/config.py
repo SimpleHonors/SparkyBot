@@ -141,6 +141,8 @@ class Config:
             'raidreportOutputDir': '',
             'reportDefaultView': 'sparky',
             'raidreportAlwaysZip': 'false',
+            'raidreportCompactOversize': 'true',
+            'raidreportReplayDetails': 'false',
             'raidreportPoisonTab': 'true',
             # Wrap-up embed, AI zingers, and voice recap are parked until
             # the recap is respec'd with data worth reporting — the
@@ -348,6 +350,10 @@ class Config:
             else 'sparky'
         )
         self.raidreport_always_zip = self._config.getboolean('RaidReport', 'raidreportAlwaysZip')
+        self.raidreport_compact_oversize = self._config.getboolean(
+            'RaidReport', 'raidreportCompactOversize', fallback=True)
+        self.raidreport_replay_details = self._config.getboolean(
+            'RaidReport', 'raidreportReplayDetails', fallback=False)
         self.raidreport_poison_tab = self._config.getboolean('RaidReport', 'raidreportPoisonTab')
         self.raidreport_wrapup = self._config.getboolean('RaidReport', 'raidreportWrapup')
         self.raidreport_wrapup_ai = self._config.getboolean('RaidReport', 'raidreportWrapupAi')

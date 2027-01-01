@@ -15,6 +15,8 @@ Everything about the Combined Fight Log Summary — how it gets made, where it's
 - **Report output folder** — where finished report pages are saved. Leave blank to use the folder next to the stats viewer, falling back to the app directory.
 - **Fast reports (reuse live fight data) — recommended** — SparkyBot already analyzes every fight seconds after it ends. With this on, it keeps each fight's analysis file (about 20 MB per fight) in a `RaidReportCache` folder instead of discarding it, so reports build from work already done — seconds instead of minutes — and only re-analyze fights SparkyBot missed. Files clean themselves up after 48 hours. Turn it off to save disk space; reports will re-analyze every log from scratch.
 - **Always zip Discord uploads** — compress the report file every time it's posted, for guilds bumping into Discord's upload limit.
+- **Omit map replay from the Discord copy only if the ZIP is too large** — on by default. When the full ZIP exceeds the limit, the smaller copy keeps the fight timeline and statistics. The local HTML keeps the replay.
+- **Extra replay detail from combat logs** — off by default. AxiLog reads the original combat logs locally to add supported positions, cast interruptions and timing. Only matched recordings contribute. This can take longer and does not upload any files.
 - **Include poison coverage page in the report** — adds the Poison Coverage tab (who kept the enemy's healing reduced) to every report. See [the report guide](fight-log-summary.md).
 
 ### Advanced
@@ -27,4 +29,4 @@ Everything about the Combined Fight Log Summary — how it gets made, where it's
 - **Reports take minutes** — turn on **Fast reports (reuse live fight data)**.
 - **Disk filling up** — the fast-reports cache holds about 20 MB per fight for 48 hours. Turn the option off if that's too much.
 - **Can't find the report file** — set an explicit **Report output folder** so they always land in one place.
-- **Report rejected by Discord for size** — tick **Always zip Discord uploads**.
+- **Report rejected by Discord for size** — choose **Always zip Discord uploads** or share the saved report directly. If even the smaller ZIP is too large, select fewer fights.
