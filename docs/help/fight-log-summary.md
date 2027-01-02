@@ -1,6 +1,6 @@
 # Fight Summary — making and reading the Combined Fight Log Summary
 
-The **Fight Summary** sidebar page (`Ctrl+R`) builds a Combined Fight Log Summary: one click turns your latest fights into a stats page you can share with your guild. Big reports shrink automatically to help them fit Discord's free upload limit.
+The **Fight Summary** sidebar page (`Ctrl+R`) builds a session report you can share with your guild. By default, SparkyBot sends the full HTML file directly to Discord, including map replay.
 
 In one-button mode you'll rarely need this page — **End Run** on [Home](home.md) builds the same report for you. Come here when you want to hand-pick fights or rebuild an older session.
 
@@ -20,7 +20,7 @@ In one-button mode you'll rarely need this page — **End Run** on [Home](home.m
 
 ## Reading the report
 
-Open the HTML file locally or download it from Discord. If you get a ZIP, extract it first. Simple and Pro work offline. Classic can load external assets.
+Open the HTML file locally or download it from Discord. If the sender selected **Always zip Discord uploads**, extract the HTML file first. Simple and Pro work offline. Classic can load external assets.
 
 - **Simple** shows the highlights. **Pro** adds detailed comparisons. Switch views at the top of the report.
 - **Plays of the Session** — choose **Watch this moment** to jump to a highlight. Open a fight to scrub the timeline, follow a player or jump to a down, death or recovery. Some fights have only relative positions, not enough data to place players on the terrain. For more detail, turn on **Extra replay detail from combat logs** in **Settings → Fight Summary** and rebuild the report.
@@ -33,7 +33,7 @@ Open the HTML file locally or download it from Discord. If you get a ZIP, extrac
 - **"No fights selected."** — tick fights in the list or use the quick picks, then press the big button again.
 - **"Done! … — but N fights couldn't be read and were left out."** — a few logs were unreadable (usually cut-off files from a crash). **Show details** lists exactly which; the rest of the report is fine.
 - **"Something went wrong sending to Discord"** — check the channel first. If the file is missing, check your connection and the webhook under **Settings → Discord** before trying again. A timeout does not prove the post failed.
-- **Report too big for Discord** — reports shrink automatically, and **Settings → Fight Summary → Always zip Discord uploads** squeezes further. You can always share the file from the report output folder instead.
+- **Report too big for Discord** — if the HTML file exceeds 20 MiB, SparkyBot keeps the full report locally and posts nothing. Select fewer fights for a smaller HTML report, share the saved file directly, or turn on **Settings → Fight Summary → Always zip Discord uploads** to send a ZIP.
 - **Reports build slowly** — turn on **Settings → Fight Summary → Fast reports (reuse live fight data)**; reports then reuse analysis SparkyBot already did after each fight.
 - **No Poison Coverage tab** — enable it in **Settings → Fight Summary**, then build a new report; it isn't added to already-built pages.
 

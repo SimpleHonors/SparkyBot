@@ -346,9 +346,9 @@ class SettingsDialog(QDialog):
         fight_delivery.setWordWrap(True)
         dlayout.addWidget(fight_delivery)
         nightly_delivery = QLabel(
-            "End-of-night posts include a quick run summary plus the report "
-            "file. SparkyBot shrinks or zips it automatically when needed; "
-            "Discord's hard limit is 10 MB."
+            "Session posts include an overview and the full HTML report. "
+            "HTML files over 20 MiB stay on this computer. To send a ZIP instead, "
+            "turn on Always zip Discord uploads in Fight Summary."
         )
         nightly_delivery.setWordWrap(True)
         theme.mark_hint(nightly_delivery)

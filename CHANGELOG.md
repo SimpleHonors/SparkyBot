@@ -2,6 +2,13 @@
 
 All notable changes to SparkyBot will be documented in this file.
 
+## [2.4.2] — 2027-01-01
+
+### Fixed
+
+- Discord session reports now send as full HTML files up to 20 MiB by default. SparkyBot no longer switches to ZIP automatically. Larger HTML reports stay on your computer without posting a separate overview.
+- SparkyBot respects your saved **Always zip Discord uploads** setting. Only ZIP uploads can use the option to omit map replay from an oversized attachment.
+
 ## [2.4.1] — 2027-01-01
 
 ### Added

@@ -29,7 +29,7 @@ Not affiliated with ArenaNet. Barely affiliated with good taste.
 
 SparkyBot posts the overview and HTML file in **one Discord message**. You can edit the report name before posting without renaming the saved copy. If an upload times out, check the channel before trying again. SparkyBot does not automatically resend the file.
 
-Larger reports may arrive as a ZIP. Extract the HTML before opening it. If even the ZIP is too large, SparkyBot can omit map replay from the Discord copy and keep the timeline and statistics. The full report stays on your computer. You can turn this fallback off in **Settings → Fight Summary**.
+SparkyBot sends the full HTML session report directly to Discord by default, including map replay. If the file exceeds 20 MiB, the full report stays on your computer and nothing is posted. Select fewer fights to make a smaller HTML file. To send a ZIP instead, turn on **Settings → Fight Summary → Always zip Discord uploads**.
 
 ## Reading the report
 

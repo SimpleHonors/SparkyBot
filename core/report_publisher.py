@@ -4,8 +4,9 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-DISCORD_WEBHOOK_LIMIT = 10 * 1024 * 1024
-RAW_ATTACH_THRESHOLD = DISCORD_WEBHOOK_LIMIT - 64 * 1024
+# Discord's default applies per file, not to the entire multipart request.
+# https://docs.discord.com/developers/reference#uploading-files
+DISCORD_WEBHOOK_LIMIT = 20 * 1024 * 1024
 _UNCONFIRMED = (
     "The report is saved locally. Discord did not confirm the upload. "
     "Check the channel before posting it again."
@@ -24,7 +25,14 @@ def publish_report(html_path: Path, send_file, caption: str = "",
                    extra_files=None, *, compact_if_oversize=False) -> PublishResult:
     file_size = html_path.stat().st_size
 
-    if not always_zip and file_size <= RAW_ATTACH_THRESHOLD:
+    # Never switch attachment formats or remove replay data to fit an HTML upload.
+    if not always_zip:
+        if file_size > DISCORD_WEBHOOK_LIMIT:
+            raise ValueError(
+                f"The full HTML report ({file_size:,} bytes) exceeds Discord's "
+                "20 MiB default. Nothing was posted. The full report is saved "
+                "locally. Select fewer fights to send a smaller HTML report."
+            )
         if not send_file(html_path, caption, embed=embed,
                          extra_files=extra_files):
             raise RuntimeError(_UNCONFIRMED)
@@ -52,7 +60,8 @@ def publish_report(html_path: Path, send_file, caption: str = "",
     if zip_size > DISCORD_WEBHOOK_LIMIT:
         raise ValueError(
             f"Compressed report ({zip_size:,} bytes) exceeds "
-            f"Discord's 10 MB webhook limit"
+            "Discord's 20 MiB default. Nothing was posted. "
+            "The full report is saved locally. Select fewer fights to send a smaller report."
         )
 
     if not send_file(zip_path, caption, embed=embed,

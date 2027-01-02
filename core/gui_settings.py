@@ -4056,17 +4056,16 @@ class SettingsWindow(QWidget):
             "Always zip Discord uploads"
         )
         self.raidreport_always_zip.setToolTip(
-            "Compress every summary into a .zip before uploading, even ones "
-            "small enough to send as-is. Readers then download and unzip "
-            "instead of opening the file directly."
+            "Send session reports as ZIP files. Leave this off to send the full "
+            "HTML file directly. HTML reports over 20 MiB stay on this computer."
         )
         options_layout.addWidget(self.raidreport_always_zip)
 
         self.raidreport_compact_oversize = QCheckBox(
             "Omit map replay from the Discord copy only if the ZIP is too large")
         self.raidreport_compact_oversize.setToolTip(
-            "Keep the full session report on this computer. If even a ZIP is too "
-            "large, send the timelines and statistics without replay tracks.")
+            "Only applies when Always zip Discord uploads is on. If the ZIP exceeds "
+            "20 MiB, try a copy without map replay. The local report keeps the replay.")
         options_layout.addWidget(self.raidreport_compact_oversize)
 
         self.raidreport_replay_details = QCheckBox("Extra replay detail from combat logs")
